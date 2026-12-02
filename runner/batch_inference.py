@@ -413,7 +413,7 @@ def get_default_runner(
         n_cycle (int): Number of Pairformer cycles.
         n_step (int): Number of diffusion steps.
         n_sample (int): Number of samples.
-        batch_size (int): Maximum independent complexes per GPU forward (no MSA).
+        batch_size (int): Maximum independent complexes per GPU forward (protein MSA supported).
         confidence_sample_chunk_size (Optional[int]): Samples per confidence call; None processes all samples.
         batch_max_padding_ratio (float): Padding work ratio cap in both residue and structural token spaces; 0 disables, otherwise at least 1.
         batch_max_pair_tokens (int): Pair element budget in both token spaces; 0 disables.
@@ -625,7 +625,7 @@ def inference_jsons(
         n_cycle (int): Number of cycles.
         n_step (int): Number of diffusion steps.
         n_sample (int): Number of samples.
-        batch_size (int): Maximum independent complexes per GPU forward (no MSA).
+        batch_size (int): Maximum independent complexes per GPU forward (protein MSA supported).
         confidence_sample_chunk_size (Optional[int]): Samples per confidence call; None processes all samples.
         batch_max_padding_ratio (float): Padding work ratio cap in both residue and structural token spaces; 0 disables, otherwise at least 1.
         batch_max_pair_tokens (int): Pair element budget in both token spaces; 0 disables.
@@ -783,7 +783,7 @@ def inference_jsons(
     type=click.IntRange(min=1),
     default=1,
     show_default=True,
-    help="Independent complexes per GPU forward (no MSA/templates/guidance; Fold-CP single).",
+    help="Independent complexes per GPU forward (protein MSA supported; no templates/guidance; Fold-CP single).",
 )
 @click.option(
     "-d",
@@ -819,7 +819,7 @@ def inference_jsons(
     type=bool,
     default=True,
     show_default=True,
-    help="Use protein MSA for inference; requires --batch_size 1.",
+    help="Use protein MSA for inference, including native multi-design batching.",
 )
 @click.option(
     "--use_default_params",
@@ -1048,7 +1048,7 @@ def inference_jsons(
     "--early_stop_ipsae_threshold",
     type=click.FloatRange(min=0, max=1),
     default=None,
-    help="Optional first-sample ipSAE cutoff; zero or below cutoff stops. Requires no-MSA native batching and sample/confidence chunks of 1.",
+    help="Optional first-sample ipSAE cutoff; zero or below cutoff stops. Requires native batching and sample/confidence chunks of 1.",
 )
 @click.option(
     "--batch_refill",
@@ -1061,7 +1061,7 @@ def inference_jsons(
     type=bool,
     default=False,
     show_default=True,
-    help="Optional experimental CUDA denoiser replay; stable inference stays eager. Enabling selects native no-MSA batching, including singletons. CPU/deterministic mode stays eager.",
+    help="Optional experimental CUDA denoiser replay; stable inference stays eager. Enabling selects native batching, including singletons. CPU/deterministic mode stays eager.",
 )
 @click.option(
     "--reuse_diffusion_window_masks",

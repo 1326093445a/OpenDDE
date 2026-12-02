@@ -133,13 +133,24 @@ def _trunk_batch(model, features, chunk_size, kernels):
     lengths = [s.shape[-2] for s in singles]
     mask, bias = token_masks(lengths, initial_z[0])
     s_batch, z_batch = None, None
+    # As in Mol-1's batched trunk (Apache-2.0), retries restart each job's MSA
+    # stream while recycles advance it independently of batch partners. Keep
+    # OpenDDE's device-local valid-first sampler and query-only behavior.
+    msa_generators = [
+        torch.Generator(device=feat["msa"].device).manual_seed(
+            int(feat["inference_seed"].item())
+        )
+        if model.configs.use_msa and "msa" in feat
+        else None
+        for feat in features
+    ]
     for _ in range(model.N_cycle):
         for i, feat in enumerate(features):
             z = initial_z[i] + model.linear_no_bias_z_cycle(
                 model.layernorm_z_cycle(pairs[i])
             )
-            # Keep the query-only MSA and empty-template semantics of B=1.
-            # These per-job calls never broadcast one job into another's MSA.
+            # MSA rows and depths stay local; only the updated token/pair
+            # representations are padded for the shared Pairformer below.
             if model.template_embedder.n_blocks > 0:
                 z = z + model.template_embedder(
                     feat, z, inplace_safe=True, chunk_size=chunk_size, **kernels
@@ -149,6 +160,7 @@ def _trunk_batch(model, features, chunk_size, kernels):
                 z,
                 inputs[i],
                 pair_mask=None,
+                msa_generator=msa_generators[i],
                 inplace_safe=True,
                 chunk_size=chunk_size,
                 **kernels,

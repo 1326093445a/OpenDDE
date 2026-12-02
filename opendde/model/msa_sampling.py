@@ -18,12 +18,15 @@ def subsample_msa_feature_dict_valid_first(
     num_msa: int = 1024,
     msa_mask: Optional[torch.Tensor] = None,
     gap_token: Optional[int] = None,
+    generator: Optional[torch.Generator] = None,
 ) -> dict[str, torch.Tensor]:
     """Subsample MSA rows with AF3/OpenFold3-style valid-first priority.
 
     Rows with at least one valid token are shuffled ahead of fully padded/all-gap
     rows, then truncated to ``num_msa``. Each call re-samples the order, which
     lets recycle iterations see different MSA subsets.
+    An optional generator on the MSA tensor's device isolates each job's stream;
+    omitting it preserves the legacy global-RNG behavior.
     """
 
     msa = feat_dict["msa"]
@@ -53,13 +56,15 @@ def subsample_msa_feature_dict_valid_first(
         selected = []
         take_valid = min(valid_idx.numel(), num_msa)
         if take_valid > 0:
-            valid_perm = valid_idx[torch.randperm(valid_idx.numel(), device=device)]
+            valid_perm = valid_idx[
+                torch.randperm(valid_idx.numel(), device=device, generator=generator)
+            ]
             selected.append(valid_perm[:take_valid])
 
         take_invalid = num_msa - take_valid
         if take_invalid > 0 and invalid_idx.numel() > 0:
             invalid_perm = invalid_idx[
-                torch.randperm(invalid_idx.numel(), device=device)
+                torch.randperm(invalid_idx.numel(), device=device, generator=generator)
             ]
             selected.append(invalid_perm[:take_invalid])
 

@@ -165,7 +165,7 @@ def validate_input_batching(
     ):
         return
     incompatible = []
-    for key in ("use_msa", "use_template", "use_rna_msa"):
+    for key in ("use_template", "use_rna_msa"):
         if getattr(configs, key):
             incompatible.append(f"{key}=true")
     if configs.sample_diffusion.guidance.get("enable", False):

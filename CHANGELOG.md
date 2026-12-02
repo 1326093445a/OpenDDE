@@ -4,6 +4,11 @@ User-facing changes to OpenDDE are documented here.
 
 ## [Unreleased]
 
+- Enabled native batching with protein MSAs. Each job retains its own alignment
+  and a separately seeded row-sampling stream across recycles and OOM retries.
+  Added a bundled two-job MSA example. Templates, RNA MSAs and Fold-CP remain
+  unsupported in native batching; inference defaults are unchanged.
+
 - Removed the repository test suite, pytest development dependency and CI test
   jobs. CI retains lint and formatting checks; release packaging checks remain.
 

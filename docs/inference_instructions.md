@@ -277,9 +277,9 @@ fixes, eager caches and precision policy remain active. An explicitly exported
 | CUDA denoiser replay | `--diffusion_cuda_graph false` | `true`, subject to the restrictions below |
 | Compilation and independent aggregation-plan-cache experiments | Off; no prediction CLI flag | Benchmark scripts only |
 | TF32 | `--enable_tf32 false` | Explicit override |
-| Batch limit / samples | `1` / `5` | Explicitly select `--batch_size 2` or more for native no-MSA batching |
+| Batch limit / samples | `1` / `5` | Explicitly select `--batch_size 2` or more for native batching (protein MSA supported) |
 | Padding ratio / pair-token budget | `0.0` / `0` (disabled) | Recommend padding ratio `1.0` for multi-design batching |
-| Protein MSA / templates / RNA MSA | On / off / off | Native batching requires all three off; RNA MSA needs protein MSA on |
+| Protein MSA / templates / RNA MSA | On / off / off | Native batching supports protein MSA; templates and RNA MSA must be off |
 
 The default CUDA path requires cuEquivariance and opt_core; see the
 [kernel installation guide](kernels.md#optional-tmk3-triangle-multiplication).
@@ -307,7 +307,7 @@ BF16 compilation changes coordinates and confidence substantially; see the
 
 ## Multiple complexes per GPU
 
-For independent complexes without MSA, set `--batch_size` to the maximum number
+For independent complexes with or without protein MSAs, set `--batch_size` to the maximum number
 of jobs per GPU forward. Jobs may have different chain lengths and atom counts.
 Keep them in one JSON job list so the scheduler can collect them into batches:
 
@@ -347,7 +347,18 @@ The implementation pads and masks the Pairformer, structural refiner and
 diffusion token-transformer inputs. Atom encoding/decoding, reference geometry,
 chain mappings and confidence calculations remain per job with their original
 dimensions. Seeds and sampling streams are independent of batch membership.
-No MSA disables external alignments; the existing query-only MSA features remain.
+`--use_msa false` disables external alignments; query-only MSA features remain.
+Protein-MSA batching keeps every alignment local to its job: depths can differ,
+and the MSA module runs per job before the padded Pairformer call. Each job has
+its own device-local MSA row-sampling generator, seeded from its inference seed.
+Recycles advance that stream; retries restart it. Batch partners cannot change
+which rows are selected. The legacy serial path still uses its global RNG, so
+identical seeds do not imply identical predictions between serial and native
+batching. Padding can also change BF16 results.
+
+For a bundled protein-MSA example and validation details, see
+[protein-MSA batching](msa_batching.md). MSA depth contributes to peak memory but
+is not counted by the token-based padding cap or pair-token budget.
 
 ### Optional first-sample screening and batch refill
 
@@ -403,7 +414,7 @@ chunk setting itself can change predictions relative to the default diffusion
 chunk of five; compare screened and unscreened runs with the **same** chunks,
 precision, backend, seeds and fixed batch dimensions, including tail placeholders.
 Screening selects native batching even at `--batch_size 1`, so its baseline differs
-from the legacy serial CLI path. MSA, templates, RNA MSA, TFG, Fold-CP, multiple
+from the legacy serial CLI path. Templates, RNA MSA, TFG, Fold-CP, multiple
 model seeds within a forward and nonzero dataloader worker counts are rejected.
 Per-job `modelSeeds` and independent processes on different GPUs remain supported.
 
@@ -430,7 +441,7 @@ Validation and remaining measurement limits are recorded in the
 
 `--diffusion_cuda_graph true` captures the complete denoiser once per sampling
 shape and replays it at each diffusion step. It defaults to `false` and requires
-the native no-MSA batching mode, including its restrictions on templates, TFG
+the native batching mode, including its restrictions on templates, TFG
 and Fold-CP. The flag selects that mode even with `--batch_size 1`. CPU and
 explicit deterministic-algorithm mode run eagerly; missing static pair caches
 also select eager denoising with a warning.
@@ -480,7 +491,7 @@ For padding limits, optimized singleton groups and validation results, see
 [the inference optimization report](batched_inference_optimizations.md).
 
 Each worker owns a disjoint subset of jobs and batches locally. This mode
-requires no MSA/templates/RNA MSA, no TFG guidance, `foldcp_mode=single`,
+requires templates and RNA MSA off, no TFG guidance, `foldcp_mode=single`,
 `num_workers=0`, and `model.N_model_seed=1`; multiple per-job `modelSeeds` are
 supported. Trunk caching through `OPENDDE_TRUNK_CACHE` is unsupported.
 Triangle kernels support PyTorch and cuEquivariance for batches; `auto` selects
@@ -621,14 +632,14 @@ of [infer_json_format.md](./infer_json_format.md) and
 | `-n`, `--model_name` | Model name. Currently `opendde_v1`. |
 | `--load_checkpoint_path` | Explicit checkpoint path. |
 | `--seeds` | Comma-separated seeds, e.g. `101,102`. Overrides the job's `modelSeeds`; if unset, `modelSeeds` are used, or a random seed when both are absent. |
-| `--batch_size` | Maximum independent complexes per GPU forward; default `1`. Values above `1` require no-MSA native batching. |
+| `--batch_size` | Maximum independent complexes per GPU forward; default `1`. Values above `1` use native batching, with or without protein MSA. |
 | `--batch_max_padding_ratio` | Default `0.0` (disabled). Recommended `1.0` for multi-design batches requires both token counts to match. |
-| `--diffusion_cuda_graph` | Experimental request-scoped denoiser replay; default `false`. Selects native no-MSA batching even for singletons. |
+| `--diffusion_cuda_graph` | Experimental request-scoped denoiser replay; default `false`. Selects native batching even for singletons. |
 | `--sample` | Number of diffusion samples per complex, independent of `--batch_size`. |
 | `--sample_diffusion_chunk_size`, `--confidence_sample_chunk_size` | Defaults `5` / `5`. Screening requires both to be `1`. |
 | `--early_stop_ipsae_threshold` | Optional first-generated-sample ipSAE cutoff; omitted by default. |
 | `--batch_refill` | Optional fixed-slot refill after screening; default `false`. Requires multiple jobs and samples. |
-| `--use_msa` | Default `true`. Use `false` for native multi-design batching. |
+| `--use_msa` | Default `true`. Supported for native multi-design batching; `false` uses query-only features. |
 | `--use_template` | Use/generate template features. |
 | `--use_rna_msa` | Use/generate RNA MSA features; requires `--use_msa true`. |
 | `--use_tfg_guidance` | Enable Training-Free Guidance. |

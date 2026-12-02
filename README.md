@@ -209,8 +209,9 @@ Outputs are written under:
 output/<job_name>/seed_<seed>/predictions/
 ```
 
-For runs using external features, select `--batch_size 1` and enable the
-preprocessing features you need, for example `--use_msa true`, `--use_template true`, or `--use_rna_msa true`. Those paths may
+Protein MSAs also support [multi-design batching](docs/msa_batching.md). For
+templates or RNA MSAs, select `--batch_size 1` and enable the corresponding
+preprocessing feature. External feature searches may
 require network access, HMMER/Kalign binaries, and large local search databases;
 see the inference guide for details.
 
@@ -230,7 +231,7 @@ for the default CUDA path; no Torch upgrade is needed.
 
 | Improvement | How to use it |
 | --- | --- |
-| Multiple variable-length complexes per GPU forward, with independent seeds and per-job confidence/output splitting | `--batch_size N` in native no-MSA mode |
+| Multiple variable-length complexes per GPU forward, with independent seeds and per-job confidence/output splitting | `--batch_size N`, with or without protein MSA |
 | Reuse of diffusion conditioning and projections, including native singleton batches | Enabled by default in the native batched path, within the configured cache budget |
 | Ordered atom aggregation for repeatable CUDA inference | Enabled in the ordinary CUDA inference path; historical BF16 predictions can change |
 | Grouped ipSAE for selected protein-chain interfaces | Supported through each job's `ipsae_interface`; existing jobs keep their scoring behavior |
@@ -321,7 +322,7 @@ not guarantee speedups or equivalence for every input. The BF16 configuration
 retains the existing mixed-precision policy, including FP32 diffusion/confidence
 for the tested lengths; replay does not change precision.
 
-Replay requires native no-MSA mode, excludes templates, RNA MSA, TFG and Fold-CP,
+Replay requires native batching, excludes templates, RNA MSA, TFG and Fold-CP,
 and stays eager with explicit
 deterministic algorithms. Capture failures stop the worker; restart with replay
 disabled. Whole-block compilation remains a benchmark-only experiment: the

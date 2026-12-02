@@ -44,6 +44,15 @@ ratio of padded to unpadded cubic work. It is not a GPU-memory limit. The option
 `--batch_max_pair_tokens` provides a separate quadratic-work budget. Startup and
 flush logs show which limits are active and why a batch was split.
 
+## Protein MSA batches
+
+Protein MSAs are supported with `--batch_size 2` or more and `--use_msa true`.
+Each job keeps its own alignment and MSA row-sampling stream; MSA depths need
+not match. The same residue/structural-token padding rules apply. MSA depth
+adds memory use that the padding cap and pair-token budget do not measure.
+Templates and RNA MSAs still require serial inference. See
+[protein-MSA batching](msa_batching.md) for a bundled example.
+
 ## Checkpoint selection is separate
 
 The default checkpoint remains `opendde.pt`. To reproduce a run that used
