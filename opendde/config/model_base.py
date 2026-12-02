@@ -3,12 +3,12 @@
 # pylint: disable=C0114,C0301
 from typing import Any
 
-from opendde.config.common.types import (
+from opendde.config.extend_types import (
+    DefaultNoneWithType,
     GlobalConfigValue,
     ListValue,
     ValueMaybeNone,
 )
-from opendde.tfg.config import default_guidance_config
 
 runtime_configs: dict[str, Any] = {
     "load_checkpoint_path": "",
@@ -19,8 +19,6 @@ runtime_configs: dict[str, Any] = {
 model_configs: dict[str, Any] = {
     "c_s": 384,
     "c_z": 384,
-    # Whether inference builds the constraint embedder (opendde_v2 only).
-    "constraint_embedder": False,
     "c_s_inputs": 449,  # c_s_inputs == c_token + 32 + 32 + 1
     "c_atom": 128,
     "c_atompair": 16,
@@ -31,12 +29,13 @@ model_configs: dict[str, Any] = {
     "sigma_data": 16.0,
     "blocks_per_ckpt": ValueMaybeNone(1),
     "hidden_scale_up": True,
-    "triangle_multiplicative": "auto",
-    "triangle_attention": "auto",
+    "triangle_multiplicative": "flashpairformer",
+    "triangle_attention": "cuequivariance",
     "enable_diffusion_shared_vars_cache": False,
     "enable_efficient_fusion": False,
-    "enable_tf32": True,
-    # Inference defaults to bf16; pass --dtype fp32 for full precision.
+    "enable_tf32": False,
+    # Stable pre-replay inference baseline. BF16 retains the length-dependent
+    # AMP policy; FP32 remains an explicit override. See inference_instructions.md.
     "dtype": "bf16",
     "skip_amp": {
         "sample_diffusion": True,
@@ -45,16 +44,23 @@ model_configs: dict[str, Any] = {
     "infer_setting": {
         "chunk_size": ValueMaybeNone(256),
         "dynamic_chunk_size": True,
-        # Up to N tokens -> attention chunk size (-1: none; above the last, 32).
-        # Chunks keep the N^2 attention-score temporaries under ~450M elements.
         "chunk_size_thresholds": {
-            "663": -1,
-            "948": 512,
-            "1341": 256,
-            "1896": 128,
-            "2560": 64,
+            "1024": -1,
+            "1536": 512,
+            "2048": 256,
+            "2560": 128,
         },
         "sample_diffusion_chunk_size": ValueMaybeNone(5),
+        "confidence_sample_chunk_size": ValueMaybeNone(5),
+        "early_stop_ipsae_threshold": DefaultNoneWithType(float),
+        "batch_refill": False,
+        "batch_max_padding_ratio": 0.0,
+        "batch_max_pair_tokens": 0,
+        "diffusion_cache_max_mb": 2048,
+        "share_diffusion_sample_conditioning": True,
+        "diffusion_attention_backend": "reference",  # Efficient layout is opt-in.
+        "diffusion_cuda_graph": False,  # Replay is opt-in; compilation is benchmark-only.
+        "reuse_diffusion_window_masks": True,
     },
     "inference_noise_scheduler": {
         "s_max": 160.0,
@@ -69,9 +75,74 @@ model_configs: dict[str, Any] = {
         "step_scale_eta": 1.5,
         "N_step": 200,
         "N_sample": 5,
-        "guidance": default_guidance_config(),
+        "guidance": {
+            "enable": False,
+            "log_last_step_energy": True,
+            "rho": 0.0,
+            "mu": 0.1,
+            "mc": {
+                "std": 0.0,
+                "batch": 1,
+            },
+            "steps": {
+                "tfg_outer": 1,
+                "tfg_inner": 20,
+                "projection_outer": 2,
+                "projection_inner": 10,
+            },
+            "terms": {
+                "VinaStericPotential": {
+                    "interval": 1,
+                    "weight": 0.1,
+                    "buffer": 0.225,
+                },
+                "ExperimentalTorsionPotential": {
+                    "interval": 1,
+                    "weight": 0.0015,
+                },
+                "InterchainBondPotential": {
+                    "interval": 1,
+                    "weight": 0.15,
+                    "buffer": 2.0,
+                },
+                "UserDistanceRestraintPotential": {
+                    "interval": 1,
+                    "weight": 0.5,
+                    "enable_projection": True,
+                },
+                "PairwiseDistancePotential": {
+                    "interval": 1,
+                    "weight": 0.5,
+                    "enable_projection": True,
+                    "bond_buffer": 0.00,
+                    "angle_buffer": 0.00,
+                    "clash_buffer": 0.00,
+                },
+                "ChiralAtomPotential": {
+                    "interval": 1,
+                    "weight": 0.0,
+                    "enable_projection": True,
+                    "buffer": 0.6155,
+                },
+                "StereoBondPotential": {
+                    "interval": 1,
+                    "weight": 0.25,
+                    "buffer": 0.52360,
+                },
+                "PlanarImproperPotential": {
+                    "interval": 1,
+                    "weight": 0.12,
+                },
+                "LinearBondPotential": {
+                    "interval": 1,
+                    "weight": 0.25,
+                    "buffer": 0.08726646259,
+                },
+            },
+        },
     },
     "model": {
+        "N_model_seed": 1,
         "N_cycle": 10,
         "input_embedder": {
             "c_atom": GlobalConfigValue("c_atom"),

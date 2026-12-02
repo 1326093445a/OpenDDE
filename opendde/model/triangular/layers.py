@@ -2,9 +2,10 @@
 # Copyright (c) 2026 Aureka AI Research
 # Copyright 2021 AlQuraishi Laboratory
 
+import contextlib
 import math
 import os
-from contextlib import contextmanager
+import sys
 from functools import partial
 from typing import Callable, List, Optional, Tuple, Union
 
@@ -53,29 +54,9 @@ def _calculate_fan(
     return f
 
 
-_SKIP_TRUNC_NORMAL_INIT = False
-
-
-@contextmanager
-def skip_weight_init():
-    """Leave truncated-normal weights uninitialised while a model is built.
-
-    Sampling them with scipy takes minutes for the full-size model; use this
-    only when a strict checkpoint load overwrites every weight right after.
-    """
-    global _SKIP_TRUNC_NORMAL_INIT
-    previous, _SKIP_TRUNC_NORMAL_INIT = _SKIP_TRUNC_NORMAL_INIT, True
-    try:
-        yield
-    finally:
-        _SKIP_TRUNC_NORMAL_INIT = previous
-
-
 def trunc_normal_init_(
     weights: torch.Tensor, scale: float = 1.0, fan: str = "fan_in"
 ) -> None:
-    if _SKIP_TRUNC_NORMAL_INIT:
-        return
     shape = weights.shape
     f = _calculate_fan(shape, fan)
     scale = scale / max(1, f)
@@ -113,6 +94,37 @@ def gating_init_(weights: torch.Tensor) -> None:
 
 def normal_init_(weights: torch.Tensor) -> None:
     torch.nn.init.kaiming_normal_(weights, nonlinearity="linear")
+
+
+@contextlib.contextmanager
+def skip_random_init():
+    """
+    Skips random weight initialization.
+
+    Skips the following initialization work:
+    * trunc_normal_init_ in opendde.model.triangular.layers
+    * trunc_normal_init_ in opendde.model.modules.primitives
+    * reset_parameters in torch.nn.Linear which includes kaiminig_uniform_
+    """
+
+    def _noop_init(*_args, **_kwargs):
+        pass
+
+    from opendde.model.modules import primitives
+
+    originals = [
+        (sys.modules[__name__], "trunc_normal_init_"),
+        (primitives, "trunc_normal_init_"),
+        (torch.nn.Linear, "reset_parameters"),
+    ]
+    saved = [(obj, attr, getattr(obj, attr)) for obj, attr in originals]
+    try:
+        for obj, attr in originals:
+            setattr(obj, attr, _noop_init)
+        yield
+    finally:
+        for obj, attr, value in saved:
+            setattr(obj, attr, value)
 
 
 class OpenfoldLinear(nn.Linear):
@@ -213,6 +225,38 @@ class OpenfoldLinear(nn.Linear):
         return nn.functional.linear(input, self.weight, self.bias)
 
 
+# Very large Torch 2.7 CUDA normalization calls can corrupt output rows.
+# Bound calls conservatively below the signed 32-bit element limit;
+# normalization never mixes these leading axes.
+_LAYER_NORM_MAX_ELEMENTS = 2**31 - 1
+
+
+def _bounded_layer_norm(x, normalized_shape, weight, bias, eps):
+    if x.numel() <= _LAYER_NORM_MAX_ELEMENTS:
+        return nn.functional.layer_norm(x, normalized_shape, weight, bias, eps)
+    batch_dims = x.ndim - len(normalized_shape)
+    axis = next((i for i in range(batch_dims) if x.shape[i] > 1), None)
+    if axis is None:
+        # A single normalization row cannot be split without changing meaning.
+        return nn.functional.layer_norm(x, normalized_shape, weight, bias, eps)
+    width = x.numel() // x.shape[axis]
+    chunk_size = max(1, _LAYER_NORM_MAX_ELEMENTS // width)
+    # Split before any reshape/contiguous copy, including for transposed pairs.
+    # Slice copies retain autograd while avoiding another full-sized cat buffer.
+    output = None
+    for start in range(0, x.shape[axis], chunk_size):
+        length = min(chunk_size, x.shape[axis] - start)
+        value = _bounded_layer_norm(
+            x.narrow(axis, start, length), normalized_shape, weight, bias, eps
+        )
+        if output is None:
+            # Autocast can promote FP16 normalization to FP32.
+            output = torch.empty(x.shape, dtype=value.dtype, device=value.device)
+        output.narrow(axis, start, length).copy_(value)
+    assert output is not None
+    return output
+
+
 class OpenFoldLayerNorm(nn.Module):
     def __init__(
         self,
@@ -241,7 +285,7 @@ class OpenFoldLayerNorm(nn.Module):
         d = x.dtype
         if d is torch.bfloat16:
             with disabled_autocast():
-                out = nn.functional.layer_norm(
+                out = _bounded_layer_norm(
                     x,
                     self.c_in,
                     self.weight.to(dtype=d) if self.weight is not None else None,
@@ -249,7 +293,7 @@ class OpenFoldLayerNorm(nn.Module):
                     self.eps,
                 )
         else:
-            out = nn.functional.layer_norm(
+            out = _bounded_layer_norm(
                 x,
                 self.c_in,
                 self.weight,
@@ -460,7 +504,7 @@ class Attention(nn.Module):
             scale = 1.0 / math.sqrt(self.c_hidden)
             o = cuequivariance_triangular_attn(
                 q, k, v, biases[1].float(), (biases[0] == 0).bool(), scale
-            )[0]
+            )
             o = o.transpose(-2, -3)
         else:
             o = _attention(q, k, v, biases)
@@ -478,10 +522,16 @@ def cuequivariance_triangular_attn(
     bias: torch.Tensor,
     mask: torch.Tensor,
     scale: float,
-) -> Union[torch.Tensor, tuple[torch.Tensor, torch.Tensor, torch.Tensor]]:
+) -> torch.Tensor:
     from cuequivariance_torch.primitives.triangle import triangle_attention
 
-    return triangle_attention(q, k, v, bias, mask=mask, scale=scale)
+    # return_aux=False returns a Tensor in the pinned cuEquivariance release.
+    # Indexing it with [0] silently broadcasts the first job to the other jobs.
+    output = triangle_attention(q, k, v, bias, mask=mask, scale=scale, return_aux=False)
+    output = output[0] if isinstance(output, tuple) else output
+    # The kernel inserts leading singleton axes for unbatched inputs. Restore
+    # exactly the query shape without selecting any independent job.
+    return output.reshape(q.shape)
 
 
 class OuterProductMean(nn.Module):
@@ -556,6 +606,7 @@ class OuterProductMean(nn.Module):
         m: torch.Tensor,
         mask: Optional[torch.Tensor] = None,
         chunk_size: Optional[int] = None,
+        inplace_safe: bool = False,
     ) -> torch.Tensor:
         """
         Args:
@@ -595,7 +646,10 @@ class OuterProductMean(nn.Module):
         norm = norm + self.eps
 
         # [*, N_res, N_res, C_z]
-        outer = outer / norm
+        if inplace_safe:
+            outer /= norm
+        else:
+            outer = outer / norm
 
         return outer
 
@@ -604,9 +658,10 @@ class OuterProductMean(nn.Module):
         m: torch.Tensor,
         mask: Optional[torch.Tensor] = None,
         chunk_size: Optional[int] = None,
+        inplace_safe: bool = False,
     ) -> torch.Tensor:
         if is_fp16_enabled():
             with disabled_autocast():
-                return self._forward(m.float(), mask, chunk_size)
+                return self._forward(m.float(), mask, chunk_size, inplace_safe)
         else:
-            return self._forward(m, mask, chunk_size)
+            return self._forward(m, mask, chunk_size, inplace_safe)

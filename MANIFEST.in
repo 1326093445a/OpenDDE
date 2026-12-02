@@ -1,5 +1,4 @@
 include CHANGELOG.md
-include LICENSE-OpenDDE-v2.md
 include opendde/config/model_manifest.json
 prune docs/releases
 prune tests

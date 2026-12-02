@@ -2,12 +2,13 @@
 # Copyright (c) 2026 Aureka AI Research
 import math
 from functools import partial
-from typing import Any, Optional, Union, overload
+from typing import Any, Optional, Union, cast, overload
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from opendde.model.inference_cache import get_diffusion_attention_execution
 from opendde.model.triangular.layers import LayerNorm, trunc_normal_init_
 from opendde.model.utils import (
     chunk_layer,
@@ -17,6 +18,7 @@ from opendde.model.utils import (
     reshape_at_dim,
 )
 from opendde.utils.torch_utils import disabled_autocast
+
 
 _TRANSITION_FLAT_CHUNK_ROWS = 262_144
 
@@ -111,7 +113,19 @@ class AdaptiveLayerNorm(nn.Module):
             in_features=c_s, out_features=c_a, initializer="zeros"
         )
 
-    def forward(self, a: torch.Tensor, s: torch.Tensor) -> torch.Tensor:
+    def prepare_conditioning_cache(self, s: torch.Tensor):
+        """Project an immutable atom condition once for an inference request."""
+        if self.training or torch.is_grad_enabled():
+            raise ValueError("Conditioning caches require evaluation without gradients")
+        s = self.layernorm_s(s)
+        return torch.sigmoid(self.linear_s(s)), self.linear_nobias_s(s)
+
+    def forward(
+        self,
+        a: torch.Tensor,
+        s: torch.Tensor,
+        conditioning_cache: Optional[tuple[torch.Tensor, torch.Tensor]] = None,
+    ) -> torch.Tensor:
         """
         Args:
             a (torch.Tensor): the single feature aggregate per-atom representation
@@ -123,6 +137,13 @@ class AdaptiveLayerNorm(nn.Module):
             torch.Tensor: the updated a from AdaLN
                 [..., N_token, c_a]
         """
+        if conditioning_cache is not None:
+            if self.training or torch.is_grad_enabled():
+                raise ValueError(
+                    "Conditioning caches require evaluation without gradients"
+                )
+            scale, shift = conditioning_cache
+            return scale * self.layernorm_a(a) + shift
         a = self.layernorm_a(a)
         s = self.layernorm_s(s)
         a = torch.sigmoid(self.linear_s(s)) * a + self.linear_nobias_s(s)
@@ -189,13 +210,6 @@ class Transition(nn.Module):
             torch.Tensor: the output tensor as the same shape of x
                 [..., c]
         """
-        if self.training:
-            # Training keeps the dense formulation; inference uses the chunked
-            # in-place path below.
-            x = self.layernorm1(x)
-            a = self.linear_no_bias_a(x)
-            b = self.linear_no_bias_b(x)
-            return self.linear_no_bias(F.silu(a) * b)
         other_dims = x.shape[:-1]
         dim_size = x.shape[-1]
         size = x.shape[-2]
@@ -224,11 +238,128 @@ class Transition(nn.Module):
         return outputs
 
 
+def _mps_attention(
+    q: torch.Tensor,
+    k: torch.Tensor,
+    v: torch.Tensor,
+    attn_bias: Optional[torch.Tensor] = None,
+) -> torch.Tensor:
+    """Run scaled dot-product attention on Apple MPS for any batch rank.
+
+    The MPS backend folds higher-rank inputs with ``view``, which rejects the
+    strided trunks produced by local attention, and it does not broadcast Q/K/V
+    batch dimensions against each other. Explicitly broadcast and fold those
+    cases so the kernel always sees matching rank-3 inputs. Lower-rank Q/K/V
+    with identical batch shapes can use the native path directly, including
+    native attention-mask broadcasting.
+    """
+    ranks = [q.dim(), k.dim(), v.dim()]
+    if attn_bias is not None:
+        ranks.append(attn_bias.dim())
+    qkv_batch_shapes_match = q.shape[:-2] == k.shape[:-2] == v.shape[:-2]
+    if max(ranks) <= 4 and qkv_batch_shapes_match:
+        return F.scaled_dot_product_attention(
+            query=q,
+            key=k,
+            value=v,
+            attn_mask=attn_bias,
+            scale=1.0,
+        )
+
+    batch_shapes = [q.shape[:-2], k.shape[:-2], v.shape[:-2]]
+    if attn_bias is not None:
+        batch_shapes.append(attn_bias.shape[:-2])
+    batch_shape = torch.broadcast_shapes(*batch_shapes)
+
+    def fold(tensor: torch.Tensor) -> torch.Tensor:
+        rows, cols = tensor.shape[-2:]
+        return tensor.expand(*batch_shape, rows, cols).reshape(-1, rows, cols)
+
+    attn_output = F.scaled_dot_product_attention(
+        query=fold(q),
+        key=fold(k),
+        value=fold(v),
+        attn_mask=None if attn_bias is None else fold(attn_bias),
+        scale=1.0,
+    )
+    return attn_output.reshape(*batch_shape, *attn_output.shape[-2:])
+
+
+def _attention_supported_layout(q, k, v, attn_bias):
+    """Use SDPA's supported 4D layouts without copying per-sample pair biases.
+
+    CUDA selects the available backend; unsupported devices/shapes retain
+    PyTorch's fallback. Precision, scale, masks and dropout are unchanged.
+    """
+
+    def run(query, key, value, bias):
+        return F.scaled_dot_product_attention(
+            query, key, value, attn_mask=bias, scale=1.0
+        )
+
+    if q.ndim == k.ndim == v.ndim == 3 and (attn_bias is None or attn_bias.ndim <= 3):
+        bias = (
+            attn_bias.unsqueeze(1)
+            if attn_bias is not None and attn_bias.ndim == 3
+            else attn_bias
+        )
+        return run(q.unsqueeze(1), k.unsqueeze(1), v.unsqueeze(1), bias).squeeze(1)
+    # Flatten independent leading axes only when a shared bias stays a view.
+    # Expanding a [B, 1, H, Q, K] bias then reshaping would copy it per sample.
+    if q.ndim >= 4 and q.shape[:-2] == k.shape[:-2] == v.shape[:-2]:
+        flat_bias = attn_bias
+        can_flatten = attn_bias is None or attn_bias.ndim <= 3
+        if attn_bias is not None and 3 < attn_bias.ndim <= q.ndim:
+            bias_shape = (1,) * (q.ndim - attn_bias.ndim) + attn_bias.shape
+            prefix = bias_shape[:-3]
+            if prefix == q.shape[:-3] or all(n == 1 for n in prefix):
+                try:
+                    flat_bias = attn_bias.view(-1, *bias_shape[-3:])
+                    can_flatten = True
+                except RuntimeError:
+                    pass
+        if can_flatten:
+            output = run(
+                q.reshape(-1, *q.shape[-3:]),
+                k.reshape(-1, *k.shape[-3:]),
+                v.reshape(-1, *v.shape[-3:]),
+                flat_bias,
+            )
+            return output.reshape(*q.shape[:-1], v.shape[-1])
+    if (
+        q.ndim == k.ndim == v.ndim == 5
+        and k.shape[0] in (1, q.shape[0])
+        and v.shape[0] in (1, q.shape[0])
+        and (
+            attn_bias is None
+            or attn_bias.ndim < 5
+            or (attn_bias.ndim == 5 and attn_bias.shape[0] in (1, q.shape[0]))
+        )
+    ):
+        outputs = []
+        for i in range(q.shape[0]):
+            bias = attn_bias
+            if bias is not None and bias.ndim == 5:
+                bias = bias[i if bias.shape[0] != 1 else 0]
+            outputs.append(
+                run(
+                    q[i],
+                    k[i if k.shape[0] != 1 else 0],
+                    v[i if v.shape[0] != 1 else 0],
+                    bias,
+                )
+            )
+        return torch.stack(outputs)
+    return run(q, k, v, attn_bias)
+
+
 def _attention(
     q: torch.Tensor,
     k: torch.Tensor,
     v: torch.Tensor,
     attn_bias: Optional[torch.Tensor] = None,
+    use_efficient_implementation: bool = True,
+    inplace_safe: bool = False,
 ) -> torch.Tensor:
     """Attention.
 
@@ -237,6 +368,7 @@ def _attention(
         k (torch.Tensor): key tensor of shape [..., n_kv, d]
         v (torch.Tensor): value tensor of shape[..., n_kv, d]
         attn_bias (torch.Tensor, optional): attention bias tensor of shape [..., n_q, n_kv]. Defaults to None.
+        use_efficient_implementation (bool): whether to use the torch.nn.functional.scaled_dot_product_attention, Defaults to True.
 
     Returns:
         torch.Tensor: output of tensor [..., n_q, d]
@@ -251,14 +383,42 @@ def _attention(
     if attn_bias is not None:
         attn_bias = attn_bias.to(dtype=torch.float32)
 
-    attn_output = F.scaled_dot_product_attention(
-        query=q,
-        key=k,
-        value=v,
-        attn_mask=attn_bias,
-        scale=1.0,
-    )
-    return attn_output.to(dtype=input_dtype)
+    if use_efficient_implementation:
+        execution = get_diffusion_attention_execution()
+        if execution is not None and execution.backend == "efficient" and q.is_cuda:
+            return _attention_supported_layout(q, k, v, attn_bias).to(dtype=input_dtype)
+        if q.device.type == "mps":
+            attn_output = _mps_attention(q=q, k=k, v=v, attn_bias=attn_bias)
+        else:
+            attn_output = F.scaled_dot_product_attention(
+                query=q,
+                key=k,
+                value=v,
+                attn_mask=attn_bias,
+                scale=1.0,
+            )
+        return attn_output.to(dtype=input_dtype)
+
+    with disabled_autocast():
+        # [..., n_kv, d] -> [..., d, n_kv]
+        k = k.transpose(-1, -2)
+
+        # [..., n_q, d], [..., d, n_kv] -> [..., n_q, n_kv]
+        attn_weights = q @ k
+
+        if attn_bias is not None:
+            if inplace_safe:
+                attn_weights += attn_bias
+            else:
+                attn_weights = attn_weights + attn_bias
+
+        # [..., n_q, n_kv]
+        attn_weights = F.softmax(attn_weights, dim=-1)
+
+    # [..., n_q, n_kv], [..., n_kv, d] -> [..., n_q, d]
+    attn_output = attn_weights.to(dtype=input_dtype) @ v
+
+    return attn_output
 
 
 @overload
@@ -452,6 +612,31 @@ def optimized_concat_split(attn_bias: torch.Tensor, n_queries: int) -> torch.Ten
     return output
 
 
+def _local_window_padding_bias(q, n_queries, n_keys, pad_left, inf, execution):
+    """Construct only [windows, queries, keys], avoiding an atom-count square."""
+    n = q.shape[-2]
+    key = (n, n_queries, n_keys, q.ndim, q.dtype, q.device, inf)
+    cached = execution.masks.get(key)
+    if cached is not None:
+        return cached
+    n_windows = (n + n_queries - 1) // n_queries
+    starts = torch.arange(n_windows, device=q.device) * n_queries
+    rows = starts[:, None] + torch.arange(n_queries, device=q.device)[None, :]
+    columns = (
+        starts[:, None] + torch.arange(n_keys, device=q.device)[None, :] - pad_left
+    )
+    valid = (
+        (rows[:, :, None] < n) & (columns[:, None, :] >= 0) & (columns[:, None, :] < n)
+    )
+    bias = q.new_zeros(n_windows, n_queries, n_keys).masked_fill_(~valid, -inf)
+    bias = bias.reshape(*([1] * (q.ndim - 2)), n_windows, n_queries, n_keys)
+    size = bias.numel() * bias.element_size()
+    if execution.mask_bytes + size <= execution.max_mask_bytes:
+        execution.masks[key] = bias
+        execution.mask_bytes += size
+    return bias
+
+
 def rearrange_to_dense_trunk(
     q: torch.Tensor,
     k: torch.Tensor,
@@ -507,6 +692,13 @@ def rearrange_to_dense_trunk(
         padding_info["k_pad_right"],
     )
 
+    execution = get_diffusion_attention_execution()
+    if attn_bias is None and execution is not None and execution.reuse_window_masks:
+        bias = _local_window_padding_bias(
+            q, n_queries, n_keys, pad_left, inf, execution
+        )
+        return q_trunked, kv_trunked[0], kv_trunked[1], bias, q_pad_length
+
     # Padded_width = n + pad_left + pad_right
     if attn_bias is None:
         attn_bias = q.new_zeros(
@@ -534,6 +726,8 @@ def _local_attention(
     attn_bias: Optional[torch.Tensor] = None,
     trunked_attn_bias: Optional[torch.Tensor] = None,
     inf: float = 1e10,
+    use_efficient_implementation: bool = True,
+    inplace_safe: bool = False,
     chunk_size: Optional[int] = None,
 ) -> torch.Tensor:
     """Local attention
@@ -552,6 +746,7 @@ def _local_attention(
         trunked_attn_bias (torch.Tensor, optional): the input biases where shape has been rearranged to dense trunks. Defaults to None.
             [..., n_trunks, n_queries, n_keys]
         inf (float): inf number used for attention bias. Defaults to 1e10.
+        use_efficient_implementation (bool): whether to use the torch.nn.functional.scaled_dot_product_attention, Defaults to True.
     Returns:
         torch.Tensor: standard attention output
             [..., Q, d]
@@ -595,6 +790,8 @@ def _local_attention(
         out = chunk_layer(
             partial(
                 _attention,
+                use_efficient_implementation=use_efficient_implementation,
+                inplace_safe=inplace_safe,
             ),
             attn_inputs,
             chunk_size=chunk_size,
@@ -607,6 +804,8 @@ def _local_attention(
             k=k_trunked,
             v=v_trunked,
             attn_bias=attn_bias_trunked,
+            use_efficient_implementation=use_efficient_implementation,
+            inplace_safe=inplace_safe,
         )
 
     # Revert back to orignal shape and remove q_pad_length
@@ -631,9 +830,22 @@ class Attention(nn.Module):
         gating (bool, optional): Whether the output should be gated using query data. Defaults to True.
         q_linear_bias (bool, optional): whether use Linear with bias as in AF3. Defaults to True.
         local_cross_attention is used for local attention blocks.
+        use_efficient_implementation (bool): whether to use the torch.nn.functional.scaled_dot_product_attention, Defaults to True.
         zero_init (bool, optional): whether to zero-initialize the output layer. Defaults to True.
 
-    Attention is computed with torch.nn.functional.scaled_dot_product_attention.
+    Notes:
+        if use_efficient_implementation == True, torch.nn.functional.scaled_dot_product_attention will
+        be used to compute attention efficiently
+        There are currently three supported implementations of scaled dot product attention:
+            1. FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness
+
+            2. Memory-Efficient Attention
+
+            3. A PyTorch implementation defined in C++ matching the above formulation
+
+        The function may call optimized kernels for improved performance when using the CUDA backend.
+        For all other backends, the PyTorch implementation will be used.All implementations are enabled by default.
+        Scaled dot product attention attempts to automatically select the most optimal implementation based on the inputs.
     """
 
     def __init__(
@@ -645,6 +857,7 @@ class Attention(nn.Module):
         num_heads: int,
         gating: bool = True,
         q_linear_bias: bool = True,
+        use_efficient_implementation: bool = True,
         zero_init: bool = True,
     ) -> None:
         super(Attention, self).__init__()
@@ -654,6 +867,7 @@ class Attention(nn.Module):
         self.c_hidden = c_hidden
         self.num_heads = num_heads
         self.gating = gating
+        self.use_efficient_implementation = use_efficient_implementation
 
         # DISCREPANCY: c_hidden is not the per-head channel dimension, as
         # stated in the supplement, but the overall channel dimension.
@@ -753,6 +967,7 @@ class Attention(nn.Module):
         n_queries: Optional[int] = None,
         n_keys: Optional[int] = None,
         inf: float = 1e10,
+        inplace_safe: bool = False,
         chunk_size: Optional[int] = None,
     ) -> torch.Tensor:
         """
@@ -797,6 +1012,8 @@ class Attention(nn.Module):
                 attn_bias=attn_bias,
                 trunked_attn_bias=trunked_attn_bias,
                 inf=inf,
+                use_efficient_implementation=self.use_efficient_implementation,
+                inplace_safe=inplace_safe,
                 chunk_size=chunk_size,
             )
         else:
@@ -805,6 +1022,8 @@ class Attention(nn.Module):
                 k=k,
                 v=v,
                 attn_bias=attn_bias,
+                use_efficient_implementation=self.use_efficient_implementation,
+                inplace_safe=inplace_safe,
             )  # [*, H, Q, C_hidden]
         o = o.transpose(-2, -3)  # o: [*, Q, H, C_hidden]
         o = self._wrap_up(o, q_x)  # q_x: [*, Q, c_q]
@@ -843,39 +1062,6 @@ def gather_pair_embedding_in_dense_trunk(
     y = x[..., idx_q_expanded, idx_k_expanded, :]
 
     return y
-
-
-def drop_path(
-    x: torch.Tensor,
-    drop_prob: float = 0.0,
-    training: bool = False,
-    scale_by_keep: bool = True,
-) -> torch.Tensor:
-    """Apply per-sample stochastic depth to a residual branch."""
-
-    if drop_prob == 0.0 or not training:
-        return x
-    keep_prob = 1.0 - drop_prob
-    shape = (x.shape[0],) + (1,) * (x.ndim - 1)
-    random_tensor = x.new_empty(shape).bernoulli_(keep_prob)
-    if keep_prob > 0.0 and scale_by_keep:
-        random_tensor.div_(keep_prob)
-    return x * random_tensor
-
-
-class DropPath(nn.Module):
-    """Module wrapper for per-sample stochastic depth."""
-
-    def __init__(self, drop_prob: float = 0.0, scale_by_keep: bool = True):
-        super().__init__()
-        self.drop_prob = drop_prob
-        self.scale_by_keep = scale_by_keep
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return drop_path(x, self.drop_prob, self.training, self.scale_by_keep)
-
-    def extra_repr(self) -> str:
-        return f"drop_prob={self.drop_prob:.3f}"
 
 
 def broadcast_token_to_local_atom_pair(

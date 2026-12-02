@@ -1,68 +1,63 @@
-# OpenDDE
+# OpenDDE-Preview
 
-![OpenDDE-v2 Benchmarks](assets/opendde_v2_benchmarks.png)
-<p align="center"><em>OpenDDE-v2 structure prediction.</em></p>
+![OpenDDE banner](https://raw.githubusercontent.com/aurekaresearch/OpenDDE/main/assets/OpenDDE.png)
 
-![Version](https://img.shields.io/badge/version-2.0.0-blue)
-![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13%20%7C%203.14-blue)
-![Code License](https://img.shields.io/badge/code%20%26%20v1-Apache--2.0-green)
-![v2 Weights License](https://img.shields.io/badge/v2%20weights-OpenDDE--v2%20Community%20License-blueviolet)
-[![Hugging Face](https://img.shields.io/badge/Hugging%20Face-OpenDDE-yellow)](https://huggingface.co/aurekaresearch/OpenDDE)
-[![Slack](https://img.shields.io/badge/Slack-Join%20Community-4A154B)](https://join.slack.com/t/opendde/shared_invite/zt-4ivezia4h-RKMaBPm~c92C__YOztPKHA)
+![Status](https://img.shields.io/badge/status-preview-orange)
+![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue)
+![License](https://img.shields.io/badge/license-Apache--2.0-green)
 
-OpenDDE is an open-source, all-atom biomolecular foundation model that turns co-folding into a scalable engine for structure prediction, constraint-conditioned modeling, and *de novo* binder design in drug discovery.
+OpenDDE is an open-source, all-atom biomolecular foundation model that turns co-folding into a scalable engine for structure prediction, design, and optimization in drug discovery.
 
-![De Novo Antibody Design Across 9 Targets](assets/opendde_antibody_9targets.png)
-<p align="center"><em>De novo antibody design across nine therapeutic targets.</em></p>
+> [!IMPORTANT]
+> OpenDDE is a preview release. CLI flags, input/output JSON fields, and released
+> checkpoints may change between versions, and predictions are not guaranteed to
+> be reproducible across releases. It is not yet intended for production
+> pipelines. Please open an issue for bugs, regressions, or feature requests.
 
-![Epitope-Constrained Co-Folding](assets/opendde_constraint_ranked_tiers.png)
-<p align="center"><em>Epitope-constrained antibody–antigen co-folding.</em></p>
+![OpenDDE banner](https://raw.githubusercontent.com/aurekaresearch/OpenDDE/main/assets/scaling_law.png)
+![results](https://raw.githubusercontent.com/aurekaresearch/OpenDDE/main/assets/results.png)
 
 ## News
 
-- **Join the OpenDDE community on [Slack](https://join.slack.com/t/opendde/shared_invite/zt-4ivezia4h-RKMaBPm~c92C__YOztPKHA).**
-- **2026-12-01: We release OpenDDE 2.0.0 (`opendde_v2`)! Read the [technical report](assets/OpenDDE_v2.pdf).**
-  - 1B-parameter model for all-atom structure prediction, constraint-conditioned co-folding, and *de novo* binder design.
-  - Includes optional `OpenDDE-Kernel` acceleration ([docs/kernels.md](docs/kernels.md)) and a minimal finetuning entry point ([runner/finetune.py](runner/finetune.py)).
-  - Model weights on Hugging Face: [opendde_v2.pt](https://huggingface.co/aurekaresearch/OpenDDE/resolve/e37b53cd1a703bb96a51daa48981126721768369/checkpoints/v2/opendde_v2.pt) (cofold) | [opendde_v2_co.pt](https://huggingface.co/aurekaresearch/OpenDDE/resolve/e37b53cd1a703bb96a51daa48981126721768369/checkpoints/v2/opendde_v2_co.pt) (cofold & design).
-  - Official v2 Docker image with built-in `OpenDDE-Kernel` GPU acceleration: `docker pull aurekaresearch/opendde:v2`.
-  - License: [OpenDDE-v2 Community License](LICENSE-OpenDDE-v2.md).
-
-- **2026-10-09: We release OpenDDE v1.2.0 with constraint-guided (conditional) inference! Read the [technical report](assets/OpenDDE_Conditional_Inference.pdf).**
-  - Steer the sampler with partial knowledge of an antibody–antigen interface (contacts, movable chains, epitope) via `--use_tfg_guidance true`, without changing the weights. See [docs/tfg_constraint_guidance.md](docs/tfg_constraint_guidance.md).
+- **2026-10-09: We release OpenDDE v1.2.0 with constraint-guided (conditional) inference! Read the [technical report](https://github.com/aurekaresearch/OpenDDE/blob/main/assets/OpenDDE_Conditional_Inference.pdf).**
+    - Steer the sampler with partial knowledge of an antibody–antigen interface (contacts, movable chains, epitope) via `--use_tfg_guidance true`, without changing the weights. See [docs/tfg_constraint_guidance.md](docs/tfg_constraint_guidance.md)
+    - Ready-to-run examples are available in [examples/tfg](examples/tfg), and the new antibody–antigen panel lists are in [benchmarks/OpenBench2026](benchmarks/OpenBench2026)
 
 - **2026-07-03: We release OpenDDE-preview (co-folding)! Read the [technical report](https://arxiv.org/abs/2607.03787) and visit the [website](https://aurekaresearch.github.io/OpenDDE-Website).**
-  - Model weights can be downloaded from Hugging Face: [opendde.pt](https://huggingface.co/aurekaresearch/OpenDDE/resolve/e37b53cd1a703bb96a51daa48981126721768369/checkpoints/v1/opendde.pt) | [opendde_abag.pt](https://huggingface.co/aurekaresearch/OpenDDE/resolve/e37b53cd1a703bb96a51daa48981126721768369/checkpoints/v1/opendde_abag.pt).
-  - The v1 Docker image can be pulled with `docker pull aurekaresearch/opendde:v1`.
-  - The [2026ARK-AB Benchmark](benchmarks/2026ARK_AB) is now available.
+    - Model weights can be downloaded from Hugging Face: [opendde.pt](https://huggingface.co/aurekaresearch/OpenDDE/resolve/eddd563ce96571f784012edd8f045181c8f8627d/opendde.pt) | [opendde_abag.pt](https://huggingface.co/aurekaresearch/OpenDDE/resolve/eddd563ce96571f784012edd8f045181c8f8627d/opendde_abag.pt)
+    - The Docker image can be pulled with `docker pull aurekaresearch/opendde:v1`
+    - The 2026ARK-AB Benchmark is now available
 
 ## Installation
 
-OpenDDE 2.0.0 supports CPython `3.12`, `3.13`, and `3.14` (with Linux `x86_64` GPU acceleration via PyTorch `2.12` / CUDA `13.0` and `opendde-kernel` directly from PyPI). Choose Docker or source installation with [`uv`](https://docs.astral.sh/uv/getting-started/installation/).
+OpenDDE supports CPython `3.11`, `3.12`, and `3.13`. We recommend
+[`uv`](https://docs.astral.sh/uv/getting-started/installation/) for Python
+installations. Choose one of the following methods.
 
-### Use Docker
-
-The official `aurekaresearch/opendde:v2` image ships Python `3.13`, PyTorch `2.12` (CUDA `13.0`), `OpenDDE` 2.0.0, and **`OpenDDE-Kernel` GPU acceleration pre-installed** (automatically activated for `opendde_v2` on supported NVIDIA GPUs):
-
-```bash
-docker pull aurekaresearch/opendde:v2
-docker run --rm --gpus all aurekaresearch/opendde:v2 opendde doctor
-```
-
-To rebuild the image locally from this repository:
+### Install from PyPI
 
 ```bash
-docker build -t aurekaresearch/opendde:v2 .
+uv venv --python 3.11
 ```
 
-See [docs/docker_installation.md](docs/docker_installation.md) for GPU checks and data mounts, and [docs/kernels.md](docs/kernels.md#opendde-kernel-optional) for `OpenDDE-Kernel` runtime switches (`OPENDDE_KERNEL=auto|0|1`).
+CPU:
+
+```bash
+uv pip install --python .venv --torch-backend cpu opendde
+```
+
+NVIDIA GPU (Linux x86_64, CUDA 12.6):
+
+```bash
+uv pip install --python .venv --torch-backend cu126 "opendde[gpu]"
+```
 
 ### Install from source
 
 ```bash
 git clone https://github.com/aurekaresearch/OpenDDE.git
 cd OpenDDE
-uv venv --python 3.13
+uv venv --python 3.11
 ```
 
 CPU:
@@ -71,33 +66,75 @@ CPU:
 uv pip install --python .venv --torch-backend cpu -e .
 ```
 
-NVIDIA GPU (Linux `x86_64`, installs `opendde-kernel` and PyTorch CUDA 13.0 directly from PyPI):
+NVIDIA GPU (Linux x86_64, CUDA 12.6):
 
 ```bash
-uv pip install --python .venv -e ".[gpu]"
+uv pip install --python .venv --torch-backend cu126 -e ".[gpu]"
 ```
 
-For runtime-data setup and additional installation details, see [docs/inference_instructions.md](docs/inference_instructions.md).
+After a PyPI or source installation, verify the environment with:
+
+```bash
+uv run --no-project --python .venv opendde doctor
+```
+
+### Use Docker
+
+The prebuilt image targets NVIDIA GPU inference:
+
+```bash
+docker pull aurekaresearch/opendde:v1
+```
+
+See the [Docker guide](https://github.com/aurekaresearch/OpenDDE/blob/main/docs/docker_installation.md)
+for GPU setup, runtime-data mounts, and a complete `docker run` example.
+
+> [!NOTE]
+> `--torch-backend` selects the PyTorch build, while `[gpu]` adds the optional
+> cuEquivariance kernels. Linux wheels require glibc 2.28 or newer. Apple
+> Silicon runs on CPU or on the Metal (MPS) backend with `--device mps`; Intel
+> macOS is unsupported, and Windows has not been validated. At runtime,
+> `--device auto` uses CUDA when available, then MPS, and otherwise falls back
+> to CPU.
+
+For runtime-data setup and additional installation details, see the
+[inference instructions](https://github.com/aurekaresearch/OpenDDE/blob/main/docs/inference_instructions.md).
 
 ## Model and Runtime Data
 
-OpenDDE reads checkpoints and runtime assets from `OPENDDE_ROOT_DIR`, defaulting to `~/.cache/opendde` when unset:
+OpenDDE reads checkpoints and runtime assets from `OPENDDE_ROOT_DIR`, defaulting
+to `~/.cache/opendde` when the environment variable is unset:
 
 ```text
 $OPENDDE_ROOT_DIR/
-├── checkpoint/opendde_v2.pt
+├── checkpoint/opendde.pt
 ├── common/
 └── search_database/        # needed for local template/RNA-MSA preprocessing
 ```
 
-Prepare the runtime layout from a source checkout:
+From a source checkout, use the repository helper script to prepare the runtime
+layout:
 
 ```bash
 export OPENDDE_ROOT_DIR=/path/to/opendde_data
 bash scripts/download_opendde_data.sh
 ```
 
-For runs that disable protein MSA, template search, and RNA MSA, search databases are not needed:
+The helper script lives in the source tree and is not installed with the
+`opendde` Python package. If you installed OpenDDE from a wheel or package
+index, either run the script from a cloned checkout, or let `opendde pred`
+download the default checkpoint and common runtime files when they are missing.
+You can also place checkpoint files manually under
+`$OPENDDE_ROOT_DIR/checkpoint/`.
+
+Python-managed checkpoint and common-asset downloads use a release-pinned
+revision, published size, and SHA-256 before atomic replacement. The source
+helper independently verifies released checkpoints; external search databases
+are prepared separately. A checkpoint supplied with `--load_checkpoint_path`
+is never replaced automatically.
+
+For a prediction that disables protein MSA, template search, and RNA MSA, the
+large `search_database/` files are not needed. From a source checkout, use:
 
 ```bash
 bash scripts/download_opendde_data.sh --skip-search-database
@@ -105,188 +142,308 @@ bash scripts/download_opendde_data.sh --skip-search-database
 
 Released checkpoints:
 
-| Checkpoint | Model | License | Use case | Download |
-| --- | --- | --- | --- | --- |
-| `opendde_v2.pt` | `opendde_v2` (default) | [OpenDDE-v2 Community License](LICENSE-OpenDDE-v2.md) | 1B-parameter general-purpose checkpoint with constraint-conditioned prediction. | [opendde_v2.pt](https://huggingface.co/aurekaresearch/OpenDDE/resolve/e37b53cd1a703bb96a51daa48981126721768369/checkpoints/v2/opendde_v2.pt) |
-| `opendde_v2_co.pt` | `opendde_v2` | [OpenDDE-v2 Community License](LICENSE-OpenDDE-v2.md) | 1B-parameter v2 checkpoint specifically optimized for *de novo* binder and backbone design. | [opendde_v2_co.pt](https://huggingface.co/aurekaresearch/OpenDDE/resolve/e37b53cd1a703bb96a51daa48981126721768369/checkpoints/v2/opendde_v2_co.pt) |
-| `opendde.pt` | `opendde_v1` | [Apache-2.0](LICENSE) | General-purpose v1 checkpoint. | [opendde.pt](https://huggingface.co/aurekaresearch/OpenDDE/resolve/e37b53cd1a703bb96a51daa48981126721768369/checkpoints/v1/opendde.pt) |
-| `opendde_abag.pt` | `opendde_v1` | [Apache-2.0](LICENSE) | v1 checkpoint tuned on antibody–antigen complexes. | [opendde_abag.pt](https://huggingface.co/aurekaresearch/OpenDDE/resolve/e37b53cd1a703bb96a51daa48981126721768369/checkpoints/v1/opendde_abag.pt) |
+| Checkpoint        | Use case                              | Download                                                                                                                          |
+| ----------------- | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `opendde.pt`      | General-purpose checkpoint.           | [opendde.pt](https://huggingface.co/aurekaresearch/OpenDDE/resolve/eddd563ce96571f784012edd8f045181c8f8627d/opendde.pt)           |
+| `opendde_abag.pt` | Checkpoint tuned on antibody-antigen. | [opendde_abag.pt](https://huggingface.co/aurekaresearch/OpenDDE/resolve/eddd563ce96571f784012edd8f045181c8f8627d/opendde_abag.pt) |
 
-Inference loads `$OPENDDE_ROOT_DIR/checkpoint/opendde_v2.pt` by default for `-n opendde_v2` (and `opendde.pt` for `-n opendde_v1`), or an explicit path via `--load_checkpoint_path` (e.g. `-n opendde_v2 --load_checkpoint_path "$OPENDDE_ROOT_DIR/checkpoint/opendde_v2_co.pt"` for design). See [docs/checkpoints.md](docs/checkpoints.md) and [docs/supported_models.md](docs/supported_models.md) for details.
+Use `opendde.pt` with `-n opendde_v1` for the default model. For ABAG runs,
+keep the filename as `opendde_abag.pt` and pass it explicitly:
+
+```bash
+opendde pred \
+  -i input.json \
+  -o ./output \
+  --load_checkpoint_path "$OPENDDE_ROOT_DIR/checkpoint/opendde_abag.pt"
+```
+
+Detailed asset setup, mirrors, and Docker data mounts are documented in
+[inference instructions](https://github.com/aurekaresearch/OpenDDE/blob/main/docs/inference_instructions.md).
 
 ## Running Your First Prediction
 
-Save this minimal input as `tiny.json`:
+Save this minimal OpenDDE input as `tiny.json`:
 
 ```json
 [
-  {
-    "name": "tiny",
-    "modelSeeds": [101],
-    "sequences": [
-      {
-        "proteinChain": {
-          "sequence": "ACDEFGHIK",
-          "count": 1
-        }
-      }
-    ]
-  }
+    {
+        "name": "tiny",
+        "modelSeeds": [101],
+        "sequences": [
+            {
+                "proteinChain": {
+                    "sequence": "ACDEFGHIK",
+                    "count": 1
+                }
+            }
+        ]
+    }
 ]
 ```
 
-Run a prediction with external searches disabled:
+Run a small compatibility-oriented prediction. This disables external feature
+searches, so only the checkpoint and common runtime files are required:
 
 ```bash
-docker run --rm \
-  -v "$PWD":/workspace -w /workspace \
-  -v /path/to/opendde_data:/opendde_data \
-  --gpus all \
-  aurekaresearch/opendde:v2 opendde pred \
+opendde pred \
   -i tiny.json \
   -o ./output \
-  -n opendde_v2 \
-  --dtype bf16 \
+  -n opendde_v1 \
+  --trimul_kernel torch --triatt_kernel torch \
   --use_msa false \
   --use_template false \
   --use_rna_msa false \
   --sample 1 \
-  --step 25 \
+  --step 200 \
   --cycle 10
 ```
 
-> [!TIP]
-> **Diffusion steps (`--step`)**: Setting `--step 25` is usually sufficient for strong accuracy and much faster inference. Use `--step 200` (the CLI default) for more stable predictions on challenging targets.
+Inference defaults to `bf16` with TF32 off, TMK3 multiplication, cuEquivariance
+attention, and diffusion/confidence chunks of five. Seeds come from the job's
+`modelSeeds` unless `--seeds` is provided. The compatibility example above explicitly
+uses Torch kernels so it also works without the optional CUDA dependencies.
 
-Inference defaults to `bf16` (pass `--dtype fp32` for full precision), automatically uses `OpenDDE-Kernel` on supported NVIDIA GPUs when installed (set `OPENDDE_KERNEL=0` to disable), and reads seeds from `modelSeeds` unless `--seeds` is passed. Outputs are written under `output/<job_name>/seed_<seed>/predictions/`.
+Outputs are written under:
 
-For production runs, enable `--use_msa true`, `--use_template true`, or `--use_rna_msa true` as needed. Inputs are top-level JSON lists of jobs supporting `proteinChain`, `dnaSequence`, `rnaSequence`, `ligand`, `ion`, and optional `covalent_bonds` (see [docs/infer_json_format.md](docs/infer_json_format.md) for the full schema).
-
-## Constraints
-
-OpenDDE supports two independent constraint mechanisms per job:
-
-| Mechanism | JSON key | Supported models | CLI flag | Kinds |
-| --- | --- | --- | --- | --- |
-| `constraint_embedder` (trunk conditioning) | `distance_constraint` | `opendde_v2` only (`opendde_v1` raises an error) | None | `site`, `pair` |
-| Training-Free Guidance (TFG, diffusion steering) | `constraint` | `opendde_v2` and `opendde_v1` | `--use_tfg_guidance true` | `contact`, `movable_chains`, `epitope` |
-
-Run the bundled `distance_constraint` examples (`opendde_v2`):
-
-```bash
-python runner/batch_inference.py pred \
-  -i examples/constraint/example_constraint_msa.json \
-  -o ./output \
-  -n opendde_v2 \
-  --use_msa true
+```text
+output/<job_name>/seed_<seed>/predictions/
 ```
 
-Run TFG constraint guidance (works with `-n opendde_v2` or `-n opendde_v1`):
+Protein MSAs also support [multi-design batching](docs/msa_batching.md). For
+templates or RNA MSAs, select `--batch_size 1` and enable the corresponding
+preprocessing feature. External feature searches may
+require network access, HMMER/Kalign binaries, and large local search databases;
+see the inference guide for details.
+
+## Optimized No-MSA Inference
+
+**The default generates all five samples:** Torch LayerNorm, TMK3 triangle
+multiplication, cuEquivariance triangle attention, and diffusion/confidence
+chunks of five. Batch size remains one, the padding cap is disabled, and protein
+MSA is on. Templates, RNA MSA, early stopping, batch refill and CUDA replay are off.
+For multiple designs, explicitly set `--batch_size 2`,
+`--batch_max_padding_ratio 1.0` and `--use_msa false`; see
+[batching and padding guidance](docs/batching_and_padding.md). BF16 mixed
+precision, reference diffusion attention and existing caches/fusions remain in
+use; compiler experiments stay benchmark-only. The length-dependent precision
+policy is unchanged. Install the [GPU kernel dependencies](docs/kernels.md#optional-tmk3-triangle-multiplication)
+for the default CUDA path; no Torch upgrade is needed.
+
+| Improvement | How to use it |
+| --- | --- |
+| Multiple variable-length complexes per GPU forward, with independent seeds and per-job confidence/output splitting | `--batch_size N`, with or without protein MSA |
+| Reuse of diffusion conditioning and projections, including native singleton batches | Enabled by default in the native batched path, within the configured cache budget |
+| Ordered atom aggregation for repeatable CUDA inference | Enabled in the ordinary CUDA inference path; historical BF16 predictions can change |
+| Grouped ipSAE for selected protein-chain interfaces | Supported through each job's `ipsae_interface`; existing jobs keep their scoring behavior |
+| Efficient diffusion attention layout | Opt in with `--diffusion_attention_backend efficient`; floating-point outputs can change |
+| TMK3 triangle multiplication | Default `--trimul_kernel flashpairformer`; requires the optional GPU backend dependencies. Explicit `auto`, `cuequivariance` and `torch` overrides remain available. |
+| Complete-denoiser CUDA replay with cached atom-aggregation plans | Opt in with `--diffusion_cuda_graph true`; defaults off |
+| First-sample ipSAE screening and equal-length batch refill | Optional `--early_stop_ipsae_threshold` and `--batch_refill true`; see the [screening command and constraints](docs/inference_instructions.md#optional-first-sample-screening-and-batch-refill). Requires multiple samples to save work. |
+| Diffusion or Pairformer compilation | Benchmark-only; never enabled by prediction defaults |
+
+### Default eager batching example
+
+Run from the repository root after installing the GPU kernel dependencies and
+preparing the checkpoint and common runtime data. The supplied
+[`flashpairformer_smoke.json`](examples/cofold/no_msa_batch/flashpairformer_smoke.json)
+contains two synthetic two-chain complexes with **128 and 192 total residues**,
+each with seed 101. These are execution fixtures, not an accuracy benchmark.
 
 ```bash
-python runner/batch_inference.py pred \
-  -i examples/tfg/1a14/1a14_contact.json \
-  -o ./output \
-  -n opendde_v2 \
-  --use_tfg_guidance true
+CUDA_VISIBLE_DEVICES=0 LAYERNORM_TYPE=torch python -m runner.batch_inference pred \
+  -i examples/cofold/no_msa_batch/flashpairformer_smoke.json \
+  -o ./output/eager_example \
+  --device cuda \
+  --use_msa false --use_template false --use_rna_msa false \
+  --batch_size 2 --batch_max_padding_ratio 1.0 --cycle 10 --step 200
 ```
 
-See [docs/constraints.md](docs/constraints.md) for runnable JSON cases of both mechanisms, [docs/tfg_constraint_guidance.md](docs/tfg_constraint_guidance.md) for TFG settings, and [examples/tfg/README.md](examples/tfg/README.md) for antibody–antigen TFG walkthroughs.
+This uses TMK3 multiplication, cuEquivariance attention and chunks of five without
+extra kernel flags. It generates **five structures per complex**, with separate
+CIF and confidence outputs under `output/eager_example/<job_name>/seed_101/`.
+For a quick execution check, reduce cycles/steps. This command explicitly sets
+the batch limit to two and padding cap to 1.0; CLI defaults remain one and 0.0.
+These unequal-length inputs run as native singletons with the recommended cap;
+equal counts in both token spaces permit a two-job forward.
+Screening, refill and replay are disabled.
 
-## Design
+Different lengths are supported, but padding can change BF16 predictions.
+Keep grouping fixed for reproducibility, and use the padding-ratio and pair-token
+limits described in the [batching guide](docs/inference_instructions.md#multiple-complexes-per-gpu)
+when larger batches waste work or exceed memory. See the
+[default/optional settings](docs/inference_instructions.md#default-inference-baseline)
+for the complete policy.
 
-OpenDDE generates backbones at masked polymer positions directly through `runner/batch_inference.py pred`:
+<a id="optional-flashpairformer-with-eager-inference"></a>
 
-- Use the design-optimized checkpoint `opendde_v2_co.pt` (`bash scripts/download_opendde_data.sh --checkpoint opendde_v2_co.pt --skip-common --skip-search-database`) with `-n opendde_v2 --load_checkpoint_path "$OPENDDE_ROOT_DIR/checkpoint/opendde_v2_co.pt"`.
-- Mark designed positions with `X` (`proteinChain`) or `N` (`rnaSequence` / `dnaSequence`) in `sequences`. Masked residues use generic backbone atoms (`N, CA, C, O` for protein) and have their MSA/template identity cleared automatically.
-- Combine masked positions with `distance_constraint` (`opendde_v2`) or TFG epitope guidance (`constraint.epitope`) to direct loops or binders onto a target site.
-- Decode sequences from the output `.cif` backbones with an external inverse-folding model such as SolubleMPNN, then refold and rank candidates with `opendde_v2`.
+### Explicit FlashPairformer settings
 
-See [docs/design.md](docs/design.md) for concrete VHH CDR-H3, VH–VL CDR-H3+L3, and nucleic acid design cases.
+Use **TMK3 triangle multiplication + cuEquivariance triangle attention**, with
+the existing caches/fusions, reference diffusion attention and replay disabled.
+This does not compile the model or change LayerNorm or the precision policy.
+Install the optional backend using the [kernel guide](docs/kernels.md#optional-tmk3-triangle-multiplication)
+if it is not already available; no Torch upgrade is required.
 
-## Minimal Finetuning
-
-`runner/finetune.py` provides a minimal single-GPU finetuning entry point on custom `.cif`, `.cif.gz`, or `.pdb` structures:
+The supplied [FlashPairformer fixture](examples/cofold/no_msa_batch/flashpairformer_smoke.json)
+contains the existing 128- and 192-residue synthetic jobs, both above TMK3's
+100-token dispatch cutoff:
 
 ```bash
-docker run --rm \
-  -v "$PWD":/workspace -w /workspace \
-  -v /path/to/opendde_data:/opendde_data \
-  -v /path/to/structures:/data/structures:ro \
-  --gpus all \
-  aurekaresearch/opendde:v2 python -m runner.finetune \
-  -i /data/structures \
-  -o ./finetune_output \
-  -n opendde_v2 \
-  --trainable diffusion \
-  --steps 100 \
-  --lr 1e-5
+CUDA_VISIBLE_DEVICES=0 LAYERNORM_TYPE=torch python -m runner.batch_inference pred \
+  -i examples/cofold/no_msa_batch/flashpairformer_smoke.json \
+  -o ./output/flashpairformer_eager \
+  --device cuda --dtype bf16 \
+  --use_msa false --use_template false --use_rna_msa false \
+  --trimul_kernel flashpairformer --triatt_kernel cuequivariance \
+  --enable_cache true --enable_fusion true --enable_tf32 false \
+  --diffusion_attention_backend reference --diffusion_cuda_graph false \
+  --batch_size 2 --sample 5 --cycle 10 --step 200 \
+  --sample_diffusion_chunk_size 5 --confidence_sample_chunk_size 5
 ```
 
-- `--trainable diffusion` (default) freezes the trunk and updates only the diffusion module; `--trainable all` also updates the trunk and distogram head.
-- Finetuning runs without MSAs/templates and keeps `confidence_head` frozen; pass the same `-n` flag when loading `./finetune_output/finetuned.pt` via `--load_checkpoint_path`.
-- Prefer standard mmCIF files for structures with missing residues (`.pdb` conversion renumbers residues sequentially).
+Replace the input path with your jobs and choose the batch limit for your
+workload. Keep grouping fixed for comparisons. FP32 confidence retains its
+fallback kernels; TMK3 does not force it to BF16. These explicit settings match
+the new defaults. Confidence chunks of five can use more peak memory than one;
+lower the chunk size explicitly when needed and keep it fixed for comparisons.
+
+### Optional replay and compiler experiments
+
+To opt into replay, add `--diffusion_cuda_graph true` to the eager command above
+and choose a different output directory. Keep the batch size, grouping, seed
+and other settings fixed when comparing results. Removing the flag restores
+the default eager execution.
+
+Replay reduced model time by about **10–15% on the small 7r6r example** on shared
+GPUs, but gave **no measurable speedup on 7wux at 2,300 structural tokens**.
+It reduces launch overhead; larger kernels can dominate runtime. Tested replay
+outputs matched native eager bitwise, including confidence. These results do
+not guarantee speedups or equivalence for every input. The BF16 configuration
+retains the existing mixed-precision policy, including FP32 diffusion/confidence
+for the tested lengths; replay does not change precision.
+
+Replay requires native batching, excludes templates, RNA MSA, TFG and Fold-CP,
+and stays eager with explicit
+deterministic algorithms. Capture failures stop the worker; restart with replay
+disabled. Whole-block compilation remains a benchmark-only experiment: the
+BF16 Pairformer experiment changed 7r6r by 9.10 Å aligned RMSD and changed
+confidence, despite only about a 6% shared-GPU timing improvement. It is not
+part of the default or a recommended equivalent backend. See the
+[experiment results](docs/batched_inference_optimizations.md#rfd4-inspired-whole-pairformer-compilation-experiment-2026-11-13).
+
+### Distribute independent jobs across GPUs
+
+The larger [`inputs.json`](examples/cofold/no_msa_batch/inputs.json) contains
+eight variable-length jobs. This example assigns them to two GPU workers, each
+using local batches of up to two jobs:
+
+```bash
+CUDA_VISIBLE_DEVICES=0,1 LAYERNORM_TYPE=torch \
+  torchrun --standalone --nproc_per_node 2 -m runner.batch_inference pred \
+  -i examples/cofold/no_msa_batch/inputs.json \
+  -o ./output/batched_2gpu \
+  --device cuda --dtype bf16 --foldcp_mode single \
+  --use_msa false --use_template false --use_rna_msa false \
+  --batch_size 2 --sample 1 --cycle 10 --step 200
+```
+
+Here each forward runs on one GPU; Fold-CP below instead splits one job across
+GPUs. Eight queued jobs do not imply an eight-job forward. Eight-job CUDA capture
+and idle-GPU replay throughput remain unverified. See the
+[optimization measurements](docs/batched_inference_optimizations.md) and
+[replay usage and failure handling](docs/inference_instructions.md#optional-denoiser-cuda-replay)
+for tested settings, limitations and benchmark commands.
+
+## Multi-GPU Fold-CP Inference
+
+> [!IMPORTANT]
+> Multi-GPU Fold-CP does not support cuEquivariance triangle kernels, so use
+> `--trimul_kernel torch --triatt_kernel torch`. Distributed `auto` requests
+> resolve to these PyTorch kernels, while an explicit cuEquivariance request is
+> rejected before model loading. On CUDA BF16, the distributed
+> PyTorch triangle-attention path uses the Triton dependency from the GPU install
+> extra to fuse attention-bias addition. See the
+> [Fold-CP reproduction guide](https://github.com/aurekaresearch/OpenDDE/blob/main/docs/foldcp_e2e_baseline.md)
+> for controlled launch commands and validation guidance.
+
+OpenDDE supports a `1 x P` Fold-CP inference mode for larger inputs, where `P`
+can be any available GPU count greater than one. Launch it with `torchrun` so
+that one process runs on each GPU. For example, four GPUs use:
+
+```bash
+CUDA_VISIBLE_DEVICES=0,1,2,3 torchrun --standalone --nproc_per_node 4 \
+  -m runner.batch_inference pred \
+  -i examples/cofold/protein_200.json \
+  -o ./output_foldcp \
+  -n opendde_v1 \
+  --use_msa false \
+  --use_template false \
+  --use_rna_msa false \
+  --sample 1 \
+  --step 200 \
+  --cycle 10 \
+  --trimul_kernel torch \
+  --triatt_kernel torch \
+  --batch_size 1 --foldcp_mode distributed \
+  --foldcp_size_dp 1 \
+  --foldcp_size_cp 4
+```
+
+Only the `1 x P` topology is supported. `--nproc_per_node` must equal
+`--foldcp_size_cp P`; `--foldcp_size_dp` is retained only for command-line
+compatibility and must remain `1`. The example uses `P=4`; replace both
+occurrences of `4` with the desired `P`. For normal single-GPU or CPU inference,
+omit the Fold-CP flags or use `--foldcp_mode single --foldcp_size_cp 1`.
+
+## Input JSON
+
+OpenDDE input is a top-level list of jobs. Each job contains `sequences` entries
+such as `proteinChain`, `dnaSequence`, `rnaSequence`, `ligand`, or `ion`.
+`covalent_bonds` is optional and should be added only when explicit covalent
+links are needed.
+
+See the [input JSON format](https://github.com/aurekaresearch/OpenDDE/blob/main/docs/infer_json_format.md) for the full schema,
+including covalent bonds, ligands, modifications, MSA paths, and template paths.
 
 ## CLI Overview
 
 ```bash
-opendde doctor                           # print environment diagnostics and install recommendations
-python runner/batch_inference.py pred    # run inference (or `opendde pred` when installed)
-python runner/batch_inference.py json    # convert PDB/CIF structures to OpenDDE JSON
-python runner/batch_inference.py msa     # protein MSA preprocessing
-python runner/batch_inference.py mt      # protein MSA + template preprocessing
-python runner/batch_inference.py prep    # protein MSA + template + RNA MSA preprocessing
-python runner/finetune.py                # minimal finetuning on PDB/CIF structures
+opendde pred    # run inference
+opendde doctor  # inspect Python/CUDA/kernel setup
+opendde json    # convert PDB/CIF structures to OpenDDE JSON
+opendde msa     # protein MSA preprocessing
+opendde mt      # protein MSA + template preprocessing
+opendde prep    # protein MSA + template + RNA MSA preprocessing
 ```
 
-Use `<command> --help` for command-specific options.
+Use `opendde <command> --help` for command-specific options. Public model names
+currently include `opendde_v1`; use `--load_checkpoint_path` for alternate
+checkpoint files such as `opendde_abag.pt`.
 
 ## Documentation
 
-- [Inference instructions](docs/inference_instructions.md)
-- [Docker installation](docs/docker_installation.md)
-- [Input JSON format](docs/infer_json_format.md)
-- [Constraints](docs/constraints.md)
-- [TFG constraint guidance](docs/tfg_constraint_guidance.md)
-- [Binder backbone design](docs/design.md)
-- [MSA/template/RNA-MSA pipeline](docs/msa_template_pipeline.md)
-- [Kernel options](docs/kernels.md)
-- [Checkpoints](docs/checkpoints.md)
-- [Supported models](docs/supported_models.md)
-- [Tutorial](docs/tutorial.md)
-- [Release notes (2.0.0)](docs/releases/2.0.0.md)
-- [Changelog](CHANGELOG.md)
+- [Changelog](https://github.com/aurekaresearch/OpenDDE/blob/main/CHANGELOG.md)
+- [Model/checkpoint manifest](https://github.com/aurekaresearch/OpenDDE/blob/main/opendde/config/model_manifest.json)
+- [Inference instructions](https://github.com/aurekaresearch/OpenDDE/blob/main/docs/inference_instructions.md)
+- [Docker installation](https://github.com/aurekaresearch/OpenDDE/blob/main/docs/docker_installation.md)
+- [Input JSON format](https://github.com/aurekaresearch/OpenDDE/blob/main/docs/infer_json_format.md)
+- [TFG constraint guidance](https://github.com/aurekaresearch/OpenDDE/blob/main/docs/tfg_constraint_guidance.md)
+- [MSA/template/RNA-MSA pipeline](https://github.com/aurekaresearch/OpenDDE/blob/main/docs/msa_template_pipeline.md)
+- [Kernel options](https://github.com/aurekaresearch/OpenDDE/blob/main/docs/kernels.md)
+- [Fold-CP reproduction guide](https://github.com/aurekaresearch/OpenDDE/blob/main/docs/foldcp_e2e_baseline.md)
+- [Supported models](https://github.com/aurekaresearch/OpenDDE/blob/main/docs/supported_models.md)
+- [Tutorial](https://github.com/aurekaresearch/OpenDDE/blob/main/docs/tutorial.md)
 
 ## Citation and Acknowledgements
 
-If you use OpenDDE in your work, please cite this software and the related work:
-
-```bibtex
-@article{opendde2026,
-  title={Folding, Reasoning, and Scaling with Open-source Drug Discovery Engine},
-  author={{OpenDDE Project, Aureka AI Research}},
-  journal={arXiv preprint arXiv:2607.03787},
-  year={2026}
-}
-```
-
-OpenDDE builds on ideas and components from the AlphaFold 3 ecosystem, including AlphaFold 3, Protenix, OpenFold, and ColabFold.
+If you use OpenDDE in your work, please cite this software and the related work.
+OpenDDE builds on ideas and components from the AlphaFold 3 ecosystem, including
+AlphaFold 3, Protenix, OpenFold, and ColabFold.
 
 ## License
 
-| Component | License |
-| --- | --- |
-| Inference codebase, tooling, documentation, and `opendde_v1` weights (`opendde.pt`, `opendde_abag.pt`) | [Apache-2.0](LICENSE) |
-| `opendde_v2` weights (`opendde_v2.pt`, `opendde_v2_co.pt`), their use, and model derivatives | [OpenDDE-v2 Community License](LICENSE-OpenDDE-v2.md) |
-
-Key points of the [OpenDDE-v2 Community License](LICENSE-OpenDDE-v2.md) for `opendde_v2` weights:
-
-- Free for research, benchmarking, internal R&D, fine-tuning, and drug discovery/commercialization by organizations of any size, with no model license fee and no share of drug proceeds.
-- Providing an **External Model Service** (hosted APIs, public inference websites, platforms, or commissioned third-party modeling/design services—including free public inference websites) requires a prior written agreement with Aureka (`ai@aureka.com`; zero-revenue-share agreements are available for free non-commercial research services).
-- When a molecule to which `opendde_v2` made a material contribution enters a development pipeline, is transferred, or is commercialized, attribution and onward-transfer obligations apply under Sections 5–6.
-
-The full texts in [LICENSE](LICENSE) and [LICENSE-OpenDDE-v2.md](LICENSE-OpenDDE-v2.md) govern.
+OpenDDE is released under the Apache-2.0 license. See [LICENSE](https://github.com/aurekaresearch/OpenDDE/blob/main/LICENSE).
 
 ## Partnership and Collaboration
 
-![Hiring](assets/hiring.png)
+![Hiring](https://raw.githubusercontent.com/aurekaresearch/OpenDDE/main/assets/hiring.png)

@@ -115,7 +115,9 @@ def run_template_search(
         logger.info(
             f"Downloading template search database from {TEMPLATE_SEARCH_DATABASE_URL} to {seqres_database_path}"
         )
-        download_from_url(TEMPLATE_SEARCH_DATABASE_URL, seqres_database_path)
+        download_from_url(
+            TEMPLATE_SEARCH_DATABASE_URL, seqres_database_path, check_weight=False
+        )
 
     logger.info("Template search start!")
     template_start_time = time.time()
@@ -240,10 +242,3 @@ def update_template_info(
                 protein_chain["templatesPath"] = template_path
                 actual_updated = True
     return actual_updated
-
-
-if __name__ == "__main__":
-    run_template_search(
-        msa_for_template_search_dir="examples/constraint/msa/5sak/1",
-        msa_for_template_search_name="pairing,non_pairing",
-    )

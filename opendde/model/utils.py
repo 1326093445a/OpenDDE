@@ -295,6 +295,47 @@ def broadcast_token_to_atom(
     )
 
 
+# Adapted from Mol-1, Copyright 2026 Molence Bio (Apache-2.0).
+def _aggregate_atom_to_token_grouped(x_atom, atom_to_token_idx, n_token, reduce):
+    """Reduce each token in atom order, without unordered floating-point atomics."""
+    from opendde.model.inference_cache import get_diffusion_attention_execution
+
+    execution = get_diffusion_attention_execution()
+    plans = None if execution is None else execution.aggregation_plans
+    key = (id(atom_to_token_idx), n_token)
+    if plans is not None and key in plans:
+        _, order, lengths = plans[key]
+    else:
+        if (
+            plans is not None
+            and x_atom.is_cuda
+            and torch.cuda.is_current_stream_capturing()
+        ):
+            raise RuntimeError(
+                "Atom aggregation topology was not warmed before capture"
+            )
+        order = torch.argsort(atom_to_token_idx, stable=True)
+        lengths = torch.bincount(atom_to_token_idx, minlength=n_token or 0)
+        if n_token is not None and lengths.numel() != n_token:
+            raise RuntimeError("atom_to_token_idx exceeds n_token")
+        if plans is not None:
+            # Retain the input to prevent object-id reuse. Topology is fixed for
+            # this sampling request. bincount proves nonnegative lengths whose
+            # sum is the atom count; repeated GPU validation would synchronize.
+            plans[key] = (atom_to_token_idx, order, lengths)
+    out = torch.segment_reduce(
+        x_atom.index_select(-2, order),
+        "sum",
+        lengths=lengths.expand(*x_atom.shape[:-2], -1),
+        axis=x_atom.ndim - 2,
+        unsafe=plans is not None,
+    )
+    if reduce == "mean":
+        # Preserve sum-then-divide and the caller's dtype, including empty tokens.
+        out = out / lengths.clamp_min(1).to(out.dtype).unsqueeze(-1)
+    return out
+
+
 def aggregate_atom_to_token(
     x_atom: torch.Tensor,
     atom_to_token_idx: torch.Tensor,
@@ -316,7 +357,25 @@ def aggregate_atom_to_token(
             [..., N_token, d]
     """
 
-    # Broadcasting in the given dim.
+    if (
+        x_atom.is_cuda
+        and not torch.is_grad_enabled()
+        and x_atom.is_floating_point()
+        and atom_to_token_idx.ndim == 1
+        and atom_to_token_idx.numel() == x_atom.shape[-2]
+        and atom_to_token_idx.numel() > 0
+        and reduce in {"sum", "mean"}
+        and not torch.are_deterministic_algorithms_enabled()
+    ):
+        # Atomic scatter sums can change BF16 embeddings enough to alter the
+        # recycled trunk even with fixed RNG seeds. Keep a fixed atom order for
+        # ordinary inference without changing process-global determinism flags.
+        # Explicit deterministic mode retains its existing PyTorch arithmetic.
+        return _aggregate_atom_to_token_grouped(
+            x_atom, atom_to_token_idx, n_token, reduce
+        )
+
+    # Broadcasting in the given dim. Preserve CPU, training and generic layouts.
     out = scatter(
         src=x_atom, index=atom_to_token_idx, dim=-2, dim_size=n_token, reduce=reduce
     )
@@ -422,6 +481,39 @@ def move_final_dim_to_dim(x: torch.Tensor, dim: int) -> torch.Tensor:
         new_order = new_order + tuple(range(dim, n_dim - 1))
 
     return x.permute(new_order)
+
+
+def simple_merge_dict_list(dict_list: list[dict]) -> dict:
+    """
+    Merge a list of dictionaries into a single dictionary.
+
+    Args:
+        dict_list (list[dict]): List of dictionaries to merge.
+
+    Returns:
+        dict: Merged dictionary where values are concatenated arrays.
+    """
+    merged_dict: dict[Any, list[np.ndarray]] = {}
+
+    def add(key, value):
+        merged_dict.setdefault(key, [])
+        if isinstance(value, (float, int)):
+            value = np.array([value])
+        elif isinstance(value, torch.Tensor):
+            if value.dim() == 0:
+                value = np.array([value.item()])
+            else:
+                value = value.detach().cpu().numpy()
+        elif isinstance(value, np.ndarray):
+            pass
+        else:
+            raise ValueError(f"Unsupported type for metric data: {type(value)}")
+        merged_dict[key].append(value)
+
+    for x in dict_list:
+        for k, v in x.items():
+            add(k, v)
+    return {k: np.concatenate(v) for k, v in merged_dict.items()}
 
 
 def dict_map(fn: Callable, dic: dict[str, Any], leaf_type: type) -> dict[str, Any]:

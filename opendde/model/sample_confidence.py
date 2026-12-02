@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Aureka AI Research
-from collections.abc import Sequence
 from typing import Any, Literal, Optional, overload
 
 import torch
 
+from opendde.metrics.ipsae import ipsae_summary
 from opendde.config.schema import BinConfig, OpenDDEConfig
 from opendde.metrics.clash import Clash
 from opendde.model.utils import distogram_bin_tops
@@ -51,12 +51,6 @@ def _offload_confidence_tree_to_cpu(value: Any) -> Any:
     return value
 
 
-def _confidence_bin_configs(configs: Any) -> Any:
-    """Confidence bin configs: ``configs.confidence`` (inference) or ``configs.loss`` (training)."""
-    confidence = getattr(configs, "confidence", None)
-    return configs.loss if confidence is None else confidence
-
-
 def _compute_full_data_and_summary(
     configs: OpenDDEConfig,
     pae_logits: torch.Tensor,
@@ -73,6 +67,8 @@ def _compute_full_data_and_summary(
     elements_one_hot: Optional[torch.Tensor] = None,
     mol_id: Optional[torch.Tensor] = None,
     return_full_data: bool = False,
+    ipsae_groups: Optional[dict] = None,
+    ipsae_interface: Optional[list] = None,
 ) -> tuple[list[dict], list[dict]]:
     """
     Compute full data and summary confidence scores for the given inputs.
@@ -107,14 +103,14 @@ def _compute_full_data_and_summary(
 
     full_data: dict[str, Any] = {}
     atom_plddt = logits_to_score(
-        plddt_logits, **get_bin_params(_confidence_bin_configs(configs).plddt)
+        plddt_logits, **get_bin_params(configs.confidence.plddt)
     )  # [N_s, N_atom]
     if return_full_data:
         full_data["atom_plddt"] = atom_plddt
     # Keep confidence logits on the same device while converting logits to scores.
     pde_logits = pde_logits.to(plddt_logits.device)
     token_pair_pde = logits_to_score(
-        pde_logits, **get_bin_params(_confidence_bin_configs(configs).pde)
+        pde_logits, **get_bin_params(configs.confidence.pde)
     )  # [N_s, N_token, N_token]
     del pde_logits
     if return_full_data:
@@ -123,10 +119,18 @@ def _compute_full_data_and_summary(
     pae_logits = pae_logits.to(plddt_logits.device)
     pae_score, pae_prob = logits_to_score(
         pae_logits,
-        **get_bin_params(_confidence_bin_configs(configs).pae),
+        **get_bin_params(configs.confidence.pae),
         return_prob=True,
     )  # [N_s, N_token, N_token]
     del pae_logits
+    ipsae_scores = (
+        [
+            ipsae_summary(pae, ipsae_groups, interface=ipsae_interface)
+            for pae in pae_score
+        ]
+        if ipsae_groups is not None
+        else None
+    )
     if return_full_data:
         full_data["token_pair_pae"] = pae_score
     else:
@@ -139,15 +143,13 @@ def _compute_full_data_and_summary(
     ) / contact_probs.sum(dim=[-1, -2])
 
     summary_confidence["ptm"] = calculate_ptm(
-        pae_prob,
-        has_frame=token_has_frame,
-        **get_bin_params(_confidence_bin_configs(configs).pae),
+        pae_prob, has_frame=token_has_frame, **get_bin_params(configs.confidence.pae)
     )  # [N_s, ]
     summary_confidence["iptm"] = calculate_iptm(
         pae_prob,
         has_frame=token_has_frame,
         asym_id=token_asym_id,
-        **get_bin_params(_confidence_bin_configs(configs).pae),
+        **get_bin_params(configs.confidence.pae),
     )  # [N_s, ]
 
     # Add: 'chain_gpde', 'chain_pair_gpde'
@@ -165,7 +167,7 @@ def _compute_full_data_and_summary(
             has_frame=token_has_frame,
             asym_id=token_asym_id,
             token_is_ligand=token_is_ligand,
-            **get_bin_params(_confidence_bin_configs(configs).pae),
+            **get_bin_params(configs.confidence.pae),
         )
     )
     # Add: 'chain_plddt', 'chain_pair_plddt'
@@ -224,6 +226,13 @@ def _compute_full_data_and_summary(
         summary_confidence, shared_keys=["num_recycles"]
     )
 
+    if ipsae_scores is not None:
+        for summary, score in zip(
+            summary_confidence_by_sample, ipsae_scores, strict=True
+        ):
+            score["ipsae_parameters"]["chain_id_type"] = "asym_id"
+            summary.update(score)
+
     if return_full_data:
         # save extra inputs that are used for computing summary_confidence
         full_data["token_has_frame"] = token_has_frame.clone()
@@ -244,11 +253,7 @@ def _compute_full_data_and_summary(
         )
         return summary_confidence_by_sample, full_data_by_sample
     else:
-        # Without the full data, keep the per-atom pLDDT so the dumper still
-        # writes it into the CIF B-factor column; the pair matrices stay out.
-        return summary_confidence_by_sample, [
-            {"atom_plddt": atom_plddt[i]} for i in range(atom_plddt.shape[0])
-        ]
+        return summary_confidence_by_sample, [{}]
 
 
 def get_bin_params(cfg: BinConfig) -> dict:
@@ -413,6 +418,7 @@ def calculate_vdw_clash(
     """
     clash_calculator = Clash(vdw_clash_threshold=threshold, compute_af3_clash=False)
     # Check ligand-polymer VDW clash
+    N_sample = pred_coordinate.shape[0]
     dummy_is_dna = torch.zeros_like(is_polymer)
     dummy_is_rna = torch.zeros_like(is_polymer)
     clash_dict = clash_calculator(
@@ -744,7 +750,9 @@ def calculate_chain_based_plddt(
     def _calculate_lddt_with_token_mask(token_mask):
         atom_mask = token_mask[atom_to_token_idx]
         sub_plddt = atom_plddt[:, atom_mask]
-        return sub_plddt.to(torch.float64).mean(-1).to(atom_plddt.dtype)
+        # MPS has no float64; fall back to float32 accumulation there.
+        accum_dtype = torch.float32 if sub_plddt.device.type == "mps" else torch.float64
+        return sub_plddt.to(accum_dtype).mean(-1).to(atom_plddt.dtype)
 
     batch_shape = atom_plddt.shape[:-1]
     # Chain_plddt
@@ -832,7 +840,7 @@ def calculate_iptm(
 
 
 def break_down_to_per_sample_dict(
-    input_dict: dict[str, Any], shared_keys: Sequence[str] = ()
+    input_dict: dict[str, Any], shared_keys: list[str] = []
 ) -> list[dict[str, Any]]:
     """
     Break down a dictionary containing tensors into a list of dictionaries, each corresponding to a sample.
@@ -873,10 +881,11 @@ def compute_full_data_and_summary(
     atom_is_polymer: torch.Tensor,
     N_recycle: int,
     return_full_data: bool = False,
+    ipsae_groups: Optional[dict] = None,
     interested_atom_mask: Optional[torch.Tensor] = None,
     mol_id: Optional[torch.Tensor] = None,
     elements_one_hot: Optional[torch.Tensor] = None,
-    offload_to_cpu: bool = True,
+    ipsae_interface: Optional[list] = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Wrapper of `_compute_full_data_and_summary` by enumerating over N samples"""
 
@@ -919,15 +928,16 @@ def compute_full_data_and_summary(
             N_recycle=N_recycle,
             interested_atom_mask=interested_atom_mask,
             return_full_data=return_full_data,
+            ipsae_groups=ipsae_groups,
+            ipsae_interface=ipsae_interface,
             mol_id=mol_id,
             elements_one_hot=elements_one_hot,
         )
         # ``return_full_data`` retains O(N_token^2) PAE/PDE/contact maps for
         # every sample.  Move each completed tree off CUDA before evaluating
         # the next sample instead of waiting for the outer model return path.
-        if offload_to_cpu:
-            summary_confidence_i = _offload_confidence_tree_to_cpu(summary_confidence_i)
-            full_data_i = _offload_confidence_tree_to_cpu(full_data_i)
+        summary_confidence_i = _offload_confidence_tree_to_cpu(summary_confidence_i)
+        full_data_i = _offload_confidence_tree_to_cpu(full_data_i)
         summary_confidence.extend(summary_confidence_i)
         full_data.extend(full_data_i)
     return summary_confidence, full_data

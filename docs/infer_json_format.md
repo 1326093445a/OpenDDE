@@ -35,8 +35,6 @@ Job fields:
 | `sequences` | Yes | List of entities. Each item has exactly one entity key. |
 | `modelSeeds` | No | Default seeds for the job. Overridden by `--seeds`; if neither is set, a random seed is sampled. |
 | `covalent_bonds` | No | Explicit covalent links between entities. |
-| `constraint` | No | Contact/epitope requests applied by TFG guidance (`--use_tfg_guidance true`). |
-| `distance_constraint` | No | Distance conditioning through the constraint embedder (`opendde_v2` only). |
 
 Every entity has `count`. Optional `id` is a list of chain IDs; its length must
 match `count`.
@@ -166,7 +164,7 @@ style is accepted for compatibility.
 
 ## `constraint` (TFG guidance)
 
-OpenDDE accepts a singular `constraint` object that steers the
+Inference-only builds accept a singular `constraint` object that steers the
 prediction through Training-Free Guidance (TFG). Enable it with
 `--use_tfg_guidance true`. Supported keys are `contact`, `movable_chains` and
 `epitope`; any other key is rejected with an error. Constraints do not create
@@ -262,57 +260,12 @@ residues, without naming any antibody-side residue.
 Malformed fields are errors. The epitope request is applied only by rigid-body
 guidance, which runs by default when the input carries it (see
 [TFG constraint guidance](tfg_constraint_guidance.md)); without
-`--use_tfg_guidance true`, or with `sample_diffusion.guidance.rigid.contact` set
-to `off` or `control`, the run stops with an error instead of ignoring the request.
-
-## `distance_constraint` (constraint embedder, `opendde_v2`)
-
-`opendde_v2` can be conditioned on distances through the pair constraint
-embedder it was trained with. Unlike `constraint` (TFG guidance, which moves
-coordinates during sampling), `distance_constraint` is an input to the trunk: it
-is projected into the pair representation, needs no `--use_tfg_guidance`, and
-works only with a model that builds the embedder (`opendde_v2`; `opendde_v1`
-stops with an error). It is a job-level key next to `sequences`.
-
-```json
-"distance_constraint": {
-  "site": [
-    {
-      "source": [{"entity": 2}],
-      "site": [{"entity": 1, "positions": [160, 161, 164]}],
-      "max_distance": 10.0
-    }
-  ],
-  "pair": [
-    {
-      "left": [{"entity": 1, "copy": 1, "positions": [161]}],
-      "right": [{"entity": 2, "positions": [9]}],
-      "min_distance": 0.0,
-      "max_distance": 9.0
-    }
-  ]
-}
-```
-
-- `site`: every residue in `site` lies within `max_distance` of its nearest
-  residue in `source` (for example, a ligand or nucleic acid that must sit on a
-  set of residues).
-- `pair`: every residue in `left` and every residue in `right` is between
-  `min_distance` (default 0) and `max_distance` of each other.
-- Selectors: `entity` (1-based, as in `sequences`) is required; `copy`
-  (1-based) and `positions` (1-based residue numbers) narrow it. Without
-  `positions` the whole entity is selected. A selector that matches no residue is
-  an error.
-- Distances are in Å between representative atoms (CA for amino acids, C1' for
-  nucleotides), at most 32. The model was trained with `max_distance` between 6
-  and 12.
-
-The constraint is a hint to the model, not a hard restraint; it is not checked
-against the prediction.
+`--use_tfg_guidance true`, or with `OPENDDE_RIGID_CONTACT` set to `off` or
+`control`, the run stops with an error instead of ignoring the request.
 
 ## Output layout
 
-`python runner/batch_inference.py pred` writes:
+`opendde pred` writes:
 
 ```text
 <out_dir>/<job_name>/seed_<seed>/predictions/
@@ -323,3 +276,37 @@ against the prediction.
 
 The summary JSON includes confidence metrics such as `plddt`, `gpde`, `ptm`,
 `iptm`, clash flags, and `ranking_score` when available.
+
+
+## ipSAE interface selection
+
+A job can select two disjoint groups of protein chains using the CIF chain
+labels that OpenDDE writes:
+
+```json
+"ipsae_interface": [["A"], ["B", "C"]]
+```
+
+For an entity with `count > 1`, list each selected copy's output chain label
+individually. For example, if A is the antigen and B/C are the antibody heavy
+and light chains, the selection above scores antigen versus the combined
+antibody.
+
+This pools the protein CA tokens on each side before counting partners and
+computing ipSAE; it is not an average of the individual chain-pair scores.
+This pooled score is a multi-chain extension of the two-chain definition,
+not an output of an unmodified per-chain-pair scoring script. Use the retained
+individual chain-pair records when comparing with that calculation.
+Unlisted chains and pairs within a side do not enter the selected score.
+The selected `ipsae_min_10` and `ipsae_min_10_d0ref` appear in every sample's
+summary, with directional scores and the selected labels in `ipsae_interface`.
+All individual `ipsae_chain_pairs` records remain available. Prediction
+coordinates and ranking are unaffected by the selection.
+
+Selections are checked during feature preparation: both sides must be nonempty,
+labels must be unique and disjoint, and every label must have protein CA tokens.
+Ligands and nucleic acids cannot be selected. With no selection, existing behavior
+is preserved: exactly two protein chains get a top-level scalar, otherwise it
+is null. Full confidence JSON is not required. Direct model callers use string
+asym IDs in the feature dictionary's `ipsae_interface`; the normal JSON loader
+converts CIF labels to these IDs and the writer converts them back.
